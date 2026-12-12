@@ -340,9 +340,42 @@ app.post(
       }
     }
 
+    const rawItems = Array.isArray(b.receiptItems)
+      ? b.receiptItems
+      : [];
+
+    if (rawItems.length > 100) {
+      return res.status(400).json({
+        error: "Too many receipt items."
+      });
+    }
+
+    for (const item of rawItems) {
+      const description = String(item.description || "").trim();
+      const quantity = Number(item.quantity);
+      const unitPrice = Number(item.unitPrice);
+      const totalCents = Math.round(quantity * unitPrice * 100);
+
+      if (
+        !description ||
+        description.length > 200 ||
+        !Number.isFinite(quantity) ||
+        quantity <= 0 ||
+        quantity > 100000 ||
+        !Number.isFinite(unitPrice) ||
+        unitPrice < 0 ||
+        unitPrice > 100000000 ||
+        !Number.isSafeInteger(totalCents)
+      ) {
+        return res.status(400).json({
+          error: "Invalid receipt item."
+        });
+      }
+    }
+
     const id = randomUUID();
 
-    await db.execute({
+    const statements = [{
       sql: `INSERT INTO transactions
         (id, user_id, kind, amount_cents, currency, category, merchant,
          note, transaction_date, attachment_id)
@@ -359,9 +392,57 @@ app.post(
         b.date,
         b.attachmentId || null
       ]
-    });
+    }];
+
+    for (const item of rawItems) {
+      const quantity = Number(item.quantity);
+      const unitPriceCents = Math.round(Number(item.unitPrice) * 100);
+      const totalCents = Math.round(
+        quantity * Number(item.unitPrice) * 100
+      );
+
+      statements.push({
+        sql: `INSERT INTO receipt_items
+          (id, transaction_id, user_id, description, quantity,
+           unit_price_cents, total_cents)
+          VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          randomUUID(),
+          id,
+          req.user.id,
+          String(item.description).trim().slice(0, 200),
+          quantity,
+          unitPriceCents,
+          totalCents
+        ]
+      });
+    }
+
+    await db.batch(statements, "write");
 
     res.status(201).json({ id });
+  })
+);
+
+// Retrieve itemized receipt
+app.get(
+  "/api/transactions/:id/items",
+  asyncRoute(requireAuth),
+  asyncRoute(async (req, res) => {
+    const result = await db.execute({
+      sql: `SELECT
+        id,
+        description,
+        quantity,
+        unit_price_cents AS unitPriceCents,
+        total_cents AS totalCents
+        FROM receipt_items
+        WHERE transaction_id = ? AND user_id = ?
+        ORDER BY created_at ASC, rowid ASC`,
+      args: [req.params.id, req.user.id]
+    });
+
+    res.json({ items: result.rows });
   })
 );
 

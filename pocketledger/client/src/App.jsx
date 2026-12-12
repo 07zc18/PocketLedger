@@ -41,6 +41,38 @@ export default function App(){
   const [auth,setAuth]=useState({email:"",password:"",displayName:""});
   const [rows,setRows]=useState([]), [modal,setModal]=useState(false), [busy,setBusy]=useState(false);
   const [form,setForm]=useState({kind:"expense",amount:"",currency:"MYR",category:"Food",merchant:"",note:"",date:today(),attachmentId:""});
+
+  const [receiptItems, setReceiptItems] = useState([]);
+
+  const addReceiptItem = () => {
+    setReceiptItems(items => [...items, {
+      description: "",
+      quantity: 1,
+      unitPrice: 0,
+      total: 0
+    }]);
+  };
+
+  const updateReceiptItem = (index, field, value) => {
+    setReceiptItems(items => items.map((item, i) => {
+      if (i !== index) return item;
+      const updated = { ...item, [field]: value };
+      if (field === "quantity" || field === "unitPrice") {
+        updated.total = (Number(updated.quantity) || 0) *
+          (Number(updated.unitPrice) || 0);
+      }
+      return updated;
+    }));
+  };
+
+  const removeReceiptItem = index => {
+    setReceiptItems(items => items.filter((_, i) => i !== index));
+  };
+
+  const receiptSubtotal = receiptItems.reduce(
+    (sum, item) => sum + (Number(item.total) || 0), 0
+  );
+
   const [file,setFile]=useState(null), [ocrText,setOcrText]=useState(""), [error,setError]=useState("");
   const cameraRef=useRef(null), fileRef=useRef(null);
 
@@ -100,42 +132,176 @@ export default function App(){
     }
   }
   async function signOut(){await api("/api/auth/logout",{method:"POST"});setUser(null);setRows([])}
-  function openModal(){setForm({kind:"expense",amount:"",currency:"MYR",category:"Food",merchant:"",note:"",date:today(),attachmentId:""});setFile(null);setOcrText("");setModal(true)}
-  async function handleFile(f){
-    if(!f)return;
-    setFile(f);setBusy(true);setError("");
-    try{
-      const worker=await createWorker("eng+chi_sim");
-      let result;
-      try { result=await worker.recognize(f); } finally { await worker.terminate(); }
-      setOcrText(result.data.text);
-      const text=result.data.text;
-      const amounts=[...text.matchAll(/(?:RM|MYR)?\s?(\d{1,5}[,.]\d{2})/gi)].map(m=>Number(m[1].replace(",","."))).filter(n=>n>0);
-      const dateMatch=text.match(new RegExp("(20[0-9]{2})[-/]([0-9]{1,2})[-/]([0-9]{1,2})"));
-      const lines=text.split(/\n/).map(x=>x.trim()).filter(Boolean);
-      setForm(v=>({...v,amount:amounts.length?String(Math.max(...amounts)):"",merchant:lines[0]?.slice(0,120)||v.merchant,date:dateMatch?`${dateMatch[1]}-${String(dateMatch[2]).padStart(2,"0")}-${String(dateMatch[3]).padStart(2,"0")}`:v.date}));
-    }catch(e){setError("OCR could not read this file. You can still enter the details manually.");}
-    finally{setBusy(false)}
+  function openModal(){setForm({kind:"expense",amount:"",currency:"MYR",category:"Food",merchant:"",note:"",date:today(),attachmentId:""});setFile(null);setOcrText("");setReceiptItems([]);
+    setModal(true)}
+
+async function handleFile(f) {
+  if (!f) return;
+
+  setFile(f);
+  setBusy(true);
+  setError("");
+  setOcrText("");
+
+  if (!["image/jpeg", "image/png", "image/webp"].includes(f.type)) {
+    setError(
+      "For automatic receipt scanning, please use JPG, PNG or WebP. PDF and HEIC files can still be uploaded as attachments."
+    );
+    setBusy(false);
+    return;
   }
+
+  let worker;
+
+  try {
+    worker = await createWorker("eng+chi_sim");
+    const result = await worker.recognize(f);
+    const text = result.data.text || "";
+
+    setOcrText(text);
+
+    const lines = text
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean);
+
+    const dateMatch = text.match(
+      /\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b/
+    );
+
+    const date = dateMatch
+      ? `${dateMatch[1]}-${String(dateMatch[2]).padStart(2, "0")}-${String(dateMatch[3]).padStart(2, "0")}`
+      : form.date;
+
+    const amountPattern =
+      /(?:RM|MYR)?\s*(\d{1,7}(?:,\d{3})*(?:\.\d{2}))/i;
+
+    const moneyValues = lines.flatMap(line =>
+      [...line.matchAll(/(?:RM|MYR)?\s*(\d{1,7}(?:,\d{3})*(?:\.\d{2}))/gi)]
+        .map(match => Number(match[1].replace(/,/g, "")))
+        .filter(value => Number.isFinite(value) && value > 0)
+    );
+
+    const totalLine = lines.find(line =>
+      /\b(grand total|total|amount due|net total|balance due)\b/i.test(line)
+    );
+
+    const totalMatch = totalLine?.match(amountPattern);
+    const total = totalMatch
+      ? Number(totalMatch[1].replace(/,/g, ""))
+      : moneyValues.length
+        ? Math.max(...moneyValues)
+        : 0;
+
+    const merchant = lines.find(line =>
+      /[a-zA-Z\u4e00-\u9fff]/.test(line) &&
+      !/\b(receipt|tax invoice|invoice|tel|phone|date|cashier)\b/i.test(line) &&
+      !/\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/.test(line)
+    );
+
+    setForm(v => ({
+      ...v,
+      amount: total ? total.toFixed(2) : v.amount,
+      merchant: merchant?.slice(0, 120) || v.merchant,
+      date
+    }));
+
+  } catch (e) {
+    console.error("Receipt OCR error:", e);
+    setError("Unable to read this receipt. You can still enter the details manually.");
+  } finally {
+    if (worker) await worker.terminate().catch(() => {});
+    setBusy(false);
+  }
+}
+
   async function save(){
     setBusy(true);setError("");
     try{
       let attachmentId="";
       if(file){const fd=new FormData();fd.append("file",file);const up=await api("/api/attachments",{method:"POST",body:fd});attachmentId=up.attachment.id;}
-      await api("/api/transactions",{method:"POST",body:JSON.stringify({...form,amount:Number(form.amount),attachmentId})});
+      await api("/api/transactions",{method:"POST",body:JSON.stringify({...form,amount:Number(form.amount),attachmentId,receiptItems:receiptItems.filter(item => item.description.trim())})});
       setModal(false);await refresh();
     }catch(e){setError(e.message)}finally{setBusy(false)}
   }
   async function remove(id){if(!confirm("Delete this transaction?"))return;try{await api(`/api/transactions/${id}`,{method:"DELETE"});await refresh()}catch(e){setError(e.message)}}
-  function exportReceipt(r){
-    const doc=new jsPDF();
-    doc.setFontSize(22);doc.text("Pocketly",20,24);
-    doc.setFontSize(12);doc.text("Electronic Receipt",20,34);
-    doc.line(20,40,190,40);
-    const lines=[`Type: ${r.kind}`,`Merchant: ${r.merchant||"—"}`,`Category: ${r.category}`,`Date: ${r.date}`,`Amount: ${r.currency} ${(r.amountCents/100).toFixed(2)}`,`Note: ${r.note||"—"}`,`Receipt reference: ${r.id}`];
-    lines.forEach((line,i)=>doc.text(line,20,54+i*10));
-    doc.setFontSize(9);doc.text("Generated from user-confirmed transaction details. Original receipt is retained separately.",20,145,{maxWidth:170});
-    doc.save(`Pocketly-Receipt-${r.date}.pdf`);
+  async function exportReceipt(r) {
+    try {
+      const result = await api(`/api/transactions/${r.id}/items`);
+      const items = result.items || [];
+      const doc = new jsPDF();
+
+      doc.setFontSize(20);
+      doc.text("Pocketly", 20, 22);
+      doc.setFontSize(13);
+      doc.text("Electronic Receipt", 20, 32);
+
+      const lines = [
+        `Type: ${r.kind}`,
+        `Merchant: ${r.merchant || "?"}`,
+        `Category: ${r.category}`,
+        `Date: ${r.date}`,
+        `Amount: ${r.currency} ${(r.amountCents / 100).toFixed(2)}`,
+        `Note: ${r.note || "?"}`,
+        `Receipt reference: ${r.id}`
+      ];
+
+      let y = 48;
+      doc.setFontSize(10);
+      lines.forEach(line => {
+        doc.text(line, 20, y);
+        y += 8;
+      });
+
+      if (items.length) {
+        y += 5;
+        doc.setFontSize(13);
+        doc.text("Receipt Items", 20, y);
+        y += 9;
+        doc.setFontSize(9);
+
+        doc.text("Item", 20, y);
+        doc.text("Qty", 112, y);
+        doc.text("Unit Price", 132, y);
+        doc.text("Total", 190, y, { align: "right" });
+        y += 7;
+
+        items.forEach(item => {
+          const description = doc.splitTextToSize(item.description, 85);
+          const height = Math.max(7, description.length * 5);
+
+          if (y + height > 275) {
+            doc.addPage();
+            y = 20;
+          }
+
+          doc.text(description, 20, y);
+          doc.text(String(item.quantity), 112, y);
+          doc.text((item.unitPriceCents / 100).toFixed(2), 132, y);
+          doc.text((item.totalCents / 100).toFixed(2), 190, y, { align: "right" });
+          y += height;
+        });
+
+        y += 5;
+        if (y > 280) {
+          doc.addPage();
+          y = 20;
+        }
+        doc.setFontSize(11);
+        doc.text(
+          `Items subtotal: ${r.currency} ${(items.reduce((sum, item) => sum + Number(item.totalCents || 0), 0) / 100).toFixed(2)}`,
+          20,
+          y
+        );
+      } else {
+        y += 8;
+        doc.text("No item details were saved for this transaction.", 20, y);
+      }
+
+      doc.save(`Pocketly-Receipt-${r.date}.pdf`);
+    } catch (e) {
+      setError("Could not load the saved receipt items. Please try again.");
+    }
   }
 
 
@@ -286,8 +452,6 @@ export default function App(){
     </section>
     <section className="action-grid">
       <button className="action-card gold" onClick={openModal}><Plus/><b>{t.add}</b><small>Manual entry</small></button>
-      <button className="action-card" onClick={()=>{openModal();setTimeout(()=>cameraRef.current?.click(),100)}}><Camera/><b>{t.scan}</b><small>Camera capture</small></button>
-      <button className="action-card" onClick={()=>{openModal();setTimeout(()=>fileRef.current?.click(),100)}}><Upload/><b>{t.upload}</b><small>Photo or PDF</small></button>
     </section>
     <section className="transactions"><div className="section-head"><div><p className="eyebrow">ACTIVITY</p><h2>{t.recent}</h2></div><span className="count">{rows.length} records</span></div>
       {!rows.length?<div className="empty"><ReceiptText size={32}/><p>{t.noRows}</p></div>:<div className="table-wrap">{rows.map(r=><div className="transaction-row" key={r.id}><div className={`tx-icon ${r.kind}`}>{r.kind==="income"?<TrendingUp/>:<TrendingDown/>}</div><div className="tx-info"><b>{r.merchant||r.category}</b><small>{r.category} · {r.date}</small></div><strong className={r.kind}>{r.kind==="income"?"+":"−"}{money(r.amountCents)}</strong><button className="delete-btn" onClick={()=>exportReceipt(r)} aria-label={t.exportPdf} title={t.exportPdf}><ReceiptText size={16}/></button><button className="delete-btn" onClick={()=>remove(r.id)} aria-label="Delete"><Trash2 size={16}/></button></div>)}</div>}
@@ -297,6 +461,48 @@ export default function App(){
       <label>{t.amount}<input type="number" min="0.01" step="0.01" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})} placeholder="0.00"/></label>
       <div className="form-grid"><label>{t.category}<select value={form.category} onChange={e=>setForm({...form,category:e.target.value})}>{["Food","Transport","Shopping","Bills","Health","Education","Entertainment","Salary","Other"].map(c=><option key={c}>{c}</option>)}</select></label><label>{t.date}<input type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value})}/></label></div>
       <label>{t.merchant}<input value={form.merchant} onChange={e=>setForm({...form,merchant:e.target.value})}/></label><label>{t.note}<input value={form.note} onChange={e=>setForm({...form,note:e.target.value})}/></label>
+      <section className="receipt-items-editor">
+        <div className="section-head">
+          <h3>Receipt Items</h3>
+          <button type="button" className="secondary" onClick={addReceiptItem}>
+            <Plus size={16}/> Add item
+          </button>
+        </div>
+        {receiptItems.map((item, index) => (
+          <div className="form-grid" key={index}>
+            <label>Item name
+              <input value={item.description}
+                onChange={e => updateReceiptItem(index, "description", e.target.value)}
+                placeholder="Product name"/>
+            </label>
+            <label>Quantity
+              <input type="number" min="0" step="0.01" value={item.quantity}
+                onChange={e => updateReceiptItem(index, "quantity", e.target.value)}/>
+            </label>
+            <label>Unit price
+              <input type="number" min="0" step="0.01" value={item.unitPrice}
+                onChange={e => updateReceiptItem(index, "unitPrice", e.target.value)}/>
+            </label>
+            <div>
+              <small>Line total</small>
+              <strong>{money(Math.round((Number(item.total) || 0) * 100))}</strong>
+              <button type="button" className="delete-btn"
+                onClick={() => removeReceiptItem(index)} aria-label="Remove item">
+                <Trash2 size={16}/>
+              </button>
+            </div>
+          </div>
+        ))}
+        {receiptItems.length > 0 && (
+          <div className="receipt-subtotal">
+            <strong>Items subtotal: {money(Math.round(receiptSubtotal * 100))}</strong>
+            <button type="button" className="secondary"
+              onClick={() => setForm(v => ({...v, amount: receiptSubtotal.toFixed(2)}))}>
+              Use as transaction amount
+            </button>
+          </div>
+        )}
+      </section>
       <div className="upload-row"><button type="button" className="secondary" onClick={()=>cameraRef.current?.click()}><Camera size={17}/> Camera</button><button type="button" className="secondary" onClick={()=>fileRef.current?.click()}><Upload size={17}/> Gallery / Files</button></div>
       <input ref={cameraRef} hidden type="file" accept="image/*" capture="environment" onChange={e=>handleFile(e.target.files?.[0])}/>
       <input ref={fileRef} hidden type="file" accept="image/*,.pdf,.heic,application/pdf" onChange={e=>handleFile(e.target.files?.[0])}/>
