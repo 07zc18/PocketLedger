@@ -29,7 +29,12 @@ fs.mkdirSync(env.UPLOAD_DIR, { recursive: true });
 const app = express();
 
 app.use(helmet({
-  crossOriginResourcePolicy: { policy: "same-site" }
+  crossOriginResourcePolicy: { policy: "same-site" },
+  contentSecurityPolicy: {
+    directives: {
+      workerSrc: ["'self'", "blob:"]
+    }
+  }
 }));
 
 app.use(cors({
