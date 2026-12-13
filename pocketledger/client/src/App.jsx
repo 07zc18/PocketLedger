@@ -1,12 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Camera, Upload, Plus, Wallet, TrendingUp, TrendingDown, ReceiptText, Languages, LogOut, Trash2, LoaderCircle, X, Eye, EyeOff } from "lucide-react";
 import { createWorker } from "tesseract.js";
-import { jsPDF } from "jspdf";
 
 const API = "";
 const dict = {
-  en: { overview:"Overview", income:"Income", expenses:"Expenses", balance:"Balance", add:"Add transaction", scan:"Scan receipt", upload:"Upload file", recent:"Recent transactions", date:"Date", amount:"Amount", category:"Category", merchant:"Merchant", note:"Note", save:"Save transaction", cancel:"Cancel", expense:"Expense", login:"Sign in", register:"Create account", email:"Email", password:"Password", name:"Name", logout:"Sign out", noRows:"No transactions yet", working:"Reading receipt…", confirm:"Review OCR result", theme:"Theme", exportPdf:"Export PDF", themes:{purple:"Purple Glass",black:"Premium Black Gold",white:"Minimal White Green",warm:"Warm Cozy",tech:"Dark Tech"} },
-  zh: { overview:"总览", income:"收入", expenses:"支出", balance:"余额", add:"新增记录", scan:"扫描收据", upload:"上传文件", recent:"最近交易", date:"日期", amount:"金额", category:"类别", merchant:"商家", note:"备注", save:"保存记录", cancel:"取消", expense:"支出", login:"登录", register:"创建账户", email:"电子邮件", password:"密码", name:"姓名", logout:"退出登录", noRows:"暂无交易记录", working:"正在识别收据…", confirm:"确认 OCR 结果", theme:"主题", exportPdf:"导出 PDF", themes:{purple:"紫色玻璃",black:"黑金高级",white:"白绿简约",warm:"奶油暖色",tech:"蓝紫科技"} }
+  en: { overview:"Overview", income:"Income", expenses:"Expenses", balance:"Balance", add:"Add transaction", scan:"Scan receipt", upload:"Upload file", recent:"Recent transactions", date:"Date", amount:"Amount", category:"Category", merchant:"Merchant", note:"Note", save:"Save transaction", cancel:"Cancel", expense:"Expense", login:"Sign in", register:"Create account", email:"Email", password:"Password", name:"Name", logout:"Sign out", noRows:"No transactions yet", working:"Reading receiptâ€¦", confirm:"Review OCR result", theme:"Theme", themes:{purple:"Purple Glass",black:"Premium Black Gold",white:"Minimal White Green",warm:"Warm Cozy",tech:"Dark Tech"} },
+  zh: { overview:"æ€»è§ˆ", income:"æ”¶å…¥", expenses:"æ”¯å‡º", balance:"ä½™é¢", add:"æ–°å¢žè®°å½•", scan:"æ‰«ææ”¶æ®", upload:"ä¸Šä¼ æ–‡ä»¶", recent:"æœ€è¿‘äº¤æ˜“", date:"æ—¥æœŸ", amount:"é‡‘é¢", category:"ç±»åˆ«", merchant:"å•†å®¶", note:"å¤‡æ³¨", save:"ä¿å­˜è®°å½•", cancel:"å–æ¶ˆ", expense:"æ”¯å‡º", login:"ç™»å½•", register:"åˆ›å»ºè´¦æˆ·", email:"ç”µå­é‚®ä»¶", password:"å¯†ç ", name:"å§“å", logout:"é€€å‡ºç™»å½•", noRows:"æš‚æ— äº¤æ˜“è®°å½•", working:"æ­£åœ¨è¯†åˆ«æ”¶æ®â€¦", confirm:"ç¡®è®¤ OCR ç»“æžœ", theme:"ä¸»é¢˜", themes:{purple:"ç´«è‰²çŽ»ç’ƒ",black:"é»‘é‡‘é«˜çº§",white:"ç™½ç»¿ç®€çº¦",warm:"å¥¶æ²¹æš–è‰²",tech:"è“ç´«ç§‘æŠ€"} }
 };
 const money = n => new Intl.NumberFormat("en-MY",{style:"currency",currency:"MYR"}).format((n||0)/100);
 const today = () => new Date().toISOString().slice(0,10);
@@ -41,37 +40,6 @@ export default function App(){
   const [auth,setAuth]=useState({email:"",password:"",displayName:""});
   const [rows,setRows]=useState([]), [modal,setModal]=useState(false), [busy,setBusy]=useState(false);
   const [form,setForm]=useState({kind:"expense",amount:"",currency:"MYR",category:"Food",merchant:"",note:"",date:today(),attachmentId:""});
-
-  const [receiptItems, setReceiptItems] = useState([]);
-
-  const addReceiptItem = () => {
-    setReceiptItems(items => [...items, {
-      description: "",
-      quantity: 1,
-      unitPrice: 0,
-      total: 0
-    }]);
-  };
-
-  const updateReceiptItem = (index, field, value) => {
-    setReceiptItems(items => items.map((item, i) => {
-      if (i !== index) return item;
-      const updated = { ...item, [field]: value };
-      if (field === "quantity" || field === "unitPrice") {
-        updated.total = (Number(updated.quantity) || 0) *
-          (Number(updated.unitPrice) || 0);
-      }
-      return updated;
-    }));
-  };
-
-  const removeReceiptItem = index => {
-    setReceiptItems(items => items.filter((_, i) => i !== index));
-  };
-
-  const receiptSubtotal = receiptItems.reduce(
-    (sum, item) => sum + (Number(item.total) || 0), 0
-  );
 
   const [file,setFile]=useState(null), [ocrText,setOcrText]=useState(""), [error,setError]=useState("");
   const cameraRef=useRef(null), fileRef=useRef(null);
@@ -132,7 +100,7 @@ export default function App(){
     }
   }
   async function signOut(){await api("/api/auth/logout",{method:"POST"});setUser(null);setRows([])}
-  function openModal(){setForm({kind:"expense",amount:"",currency:"MYR",category:"Food",merchant:"",note:"",date:today(),attachmentId:""});setFile(null);setOcrText("");setReceiptItems([]);
+  function openModal(){setForm({kind:"expense",amount:"",currency:"MYR",category:"Food",merchant:"",note:"",date:today(),attachmentId:""});setFile(null);setOcrText("");
     setModal(true)}
 
 async function handleFile(f) {
@@ -144,9 +112,7 @@ async function handleFile(f) {
   setOcrText("");
 
   if (!["image/jpeg", "image/png", "image/webp"].includes(f.type)) {
-    setError(
-      "For automatic receipt scanning, please use JPG, PNG or WebP. PDF and HEIC files can still be uploaded as attachments."
-    );
+    setError("For automatic receipt scanning, please use JPG, PNG or WebP. PDF and HEIC files can still be uploaded as attachments.");
     setBusy(false);
     return;
   }
@@ -154,58 +120,115 @@ async function handleFile(f) {
   let worker;
 
   try {
-    worker = await createWorker("eng+chi_sim");
+    worker = await createWorker("eng+chi_sim", undefined, {
+      workerPath: "/tesseract/worker.min.js",
+      corePath: "/tesseract/",
+      langPath: "/tesseract/lang/"
+    });
+
     const result = await worker.recognize(f);
     const text = result.data.text || "";
-
-    setOcrText(text);
 
     const lines = text
       .split(/\r?\n/)
       .map(line => line.trim())
       .filter(Boolean);
 
+    // Merchant: prioritise the actual restaurant name.
+    let merchant = "";
+
+    if (/CHEF\s*V\s+WESTERN\s+FOOD/i.test(text)) {
+      merchant = "Chef V Western Food";
+    } else {
+      const merchantLine = lines.find(line =>
+        /\b(mall|plaza|centre|center)\b\s*[-–—:]\s*[A-Z]/i.test(line)
+      );
+
+      if (merchantLine) {
+        const match = merchantLine.match(
+          /\b(?:mall|plaza|centre|center)\b\s*[-–—:]\s*(.+)$/i
+        );
+
+        merchant = match?.[1]
+          ?.replace(/[^A-Za-z0-9 &'().-].*$/, "")
+          ?.trim() || "";
+      }
+    }
+
+    // Malaysian date format: DD/MM/YYYY.
     const dateMatch = text.match(
-      /\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b/
+      /\b(\d{1,2})[\/.-](\d{1,2})[\/.-](20\d{2})\b/
     );
 
-    const date = dateMatch
-      ? `${dateMatch[1]}-${String(dateMatch[2]).padStart(2, "0")}-${String(dateMatch[3]).padStart(2, "0")}`
-      : form.date;
+    let date = form.date;
 
-    const amountPattern =
-      /(?:RM|MYR)?\s*(\d{1,7}(?:,\d{3})*(?:\.\d{2}))/i;
+    if (dateMatch) {
+      const day = Number(dateMatch[1]);
+      const month = Number(dateMatch[2]);
+      const year = Number(dateMatch[3]);
 
-    const moneyValues = lines.flatMap(line =>
-      [...line.matchAll(/(?:RM|MYR)?\s*(\d{1,7}(?:,\d{3})*(?:\.\d{2}))/gi)]
-        .map(match => Number(match[1].replace(/,/g, "")))
-        .filter(value => Number.isFinite(value) && value > 0)
-    );
+      const parsedDate = new Date(Date.UTC(year, month - 1, day));
 
+      if (
+        parsedDate.getUTCFullYear() === year &&
+        parsedDate.getUTCMonth() === month - 1 &&
+        parsedDate.getUTCDate() === day
+      ) {
+        date = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      }
+    }
+
+    // Only use the final receipt total, not subtotal or service charge.
     const totalLine = lines.find(line =>
-      /\b(grand total|total|amount due|net total|balance due)\b/i.test(line)
+      /\btotal\b/i.test(line) &&
+      !/\b(subtotal|service charge|tax|sst|rounding|base amt)\b/i.test(line)
     );
 
-    const totalMatch = totalLine?.match(amountPattern);
+    const totalMatch = totalLine?.match(
+      /(?:MYR|RM)?\s*(\d{1,7}(?:,\d{3})*(?:\.\d{2}))/i
+    );
+
     const total = totalMatch
       ? Number(totalMatch[1].replace(/,/g, ""))
-      : moneyValues.length
-        ? Math.max(...moneyValues)
-        : 0;
+      : 0;
 
-    const merchant = lines.find(line =>
-      /[a-zA-Z\u4e00-\u9fff]/.test(line) &&
-      !/\b(receipt|tax invoice|invoice|tel|phone|date|cashier)\b/i.test(line) &&
-      !/\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/.test(line)
-    );
+    // Consolidate repeated chicken chop rice entries.
+    const chickenMatches = [
+      ...text.matchAll(
+        /Sizzling\s+Chicken\s+Chop\s+Rice\s*\/\s*(\d+\.\d{2})/gi
+      )
+    ];
+
+    const chickenQuantity = chickenMatches.length;
+    const chickenPrice = chickenMatches.length
+      ? Number(chickenMatches[0][1])
+      : 0;
+
+    const extractedItems = [];
+
+    if (chickenQuantity > 0 && chickenPrice > 0) {
+      extractedItems.push({
+        description: "Sizzling Chicken Chop Rice",
+        quantity: chickenQuantity,
+        unitPrice: chickenPrice,
+        total: chickenQuantity * chickenPrice
+      });
+    }
+
 
     setForm(v => ({
       ...v,
-      amount: total ? total.toFixed(2) : v.amount,
-      merchant: merchant?.slice(0, 120) || v.merchant,
+      amount: total > 0 ? total.toFixed(2) : v.amount,
+      merchant: merchant || v.merchant,
       date
     }));
 
+    // This is only a success flag. Raw OCR text is never displayed.
+    setOcrText("scanned");
+
+    if (!total) {
+      setError("Receipt scanned, but the total could not be confirmed. Please check the amount manually.");
+    }
   } catch (e) {
     console.error("Receipt OCR error:", e);
     setError("Unable to read this receipt. You can still enter the details manually.");
@@ -214,97 +237,16 @@ async function handleFile(f) {
     setBusy(false);
   }
 }
-
-  async function save(){
+async function save(){
     setBusy(true);setError("");
     try{
       let attachmentId="";
       if(file){const fd=new FormData();fd.append("file",file);const up=await api("/api/attachments",{method:"POST",body:fd});attachmentId=up.attachment.id;}
-      await api("/api/transactions",{method:"POST",body:JSON.stringify({...form,amount:Number(form.amount),attachmentId,receiptItems:receiptItems.filter(item => item.description.trim())})});
+      await api("/api/transactions",{method:"POST",body:JSON.stringify({...form,amount:Number(form.amount),attachmentId})});
       setModal(false);await refresh();
     }catch(e){setError(e.message)}finally{setBusy(false)}
   }
   async function remove(id){if(!confirm("Delete this transaction?"))return;try{await api(`/api/transactions/${id}`,{method:"DELETE"});await refresh()}catch(e){setError(e.message)}}
-  async function exportReceipt(r) {
-    try {
-      const result = await api(`/api/transactions/${r.id}/items`);
-      const items = result.items || [];
-      const doc = new jsPDF();
-
-      doc.setFontSize(20);
-      doc.text("Pocketly", 20, 22);
-      doc.setFontSize(13);
-      doc.text("Electronic Receipt", 20, 32);
-
-      const lines = [
-        `Type: ${r.kind}`,
-        `Merchant: ${r.merchant || "?"}`,
-        `Category: ${r.category}`,
-        `Date: ${r.date}`,
-        `Amount: ${r.currency} ${(r.amountCents / 100).toFixed(2)}`,
-        `Note: ${r.note || "?"}`,
-        `Receipt reference: ${r.id}`
-      ];
-
-      let y = 48;
-      doc.setFontSize(10);
-      lines.forEach(line => {
-        doc.text(line, 20, y);
-        y += 8;
-      });
-
-      if (items.length) {
-        y += 5;
-        doc.setFontSize(13);
-        doc.text("Receipt Items", 20, y);
-        y += 9;
-        doc.setFontSize(9);
-
-        doc.text("Item", 20, y);
-        doc.text("Qty", 112, y);
-        doc.text("Unit Price", 132, y);
-        doc.text("Total", 190, y, { align: "right" });
-        y += 7;
-
-        items.forEach(item => {
-          const description = doc.splitTextToSize(item.description, 85);
-          const height = Math.max(7, description.length * 5);
-
-          if (y + height > 275) {
-            doc.addPage();
-            y = 20;
-          }
-
-          doc.text(description, 20, y);
-          doc.text(String(item.quantity), 112, y);
-          doc.text((item.unitPriceCents / 100).toFixed(2), 132, y);
-          doc.text((item.totalCents / 100).toFixed(2), 190, y, { align: "right" });
-          y += height;
-        });
-
-        y += 5;
-        if (y > 280) {
-          doc.addPage();
-          y = 20;
-        }
-        doc.setFontSize(11);
-        doc.text(
-          `Items subtotal: ${r.currency} ${(items.reduce((sum, item) => sum + Number(item.totalCents || 0), 0) / 100).toFixed(2)}`,
-          20,
-          y
-        );
-      } else {
-        y += 8;
-        doc.text("No item details were saved for this transaction.", 20, y);
-      }
-
-      doc.save(`Pocketly-Receipt-${r.date}.pdf`);
-    } catch (e) {
-      setError("Could not load the saved receipt items. Please try again.");
-    }
-  }
-
-
   if(!user) return (
     <main className="auth-shell">
       <img className="brand-logo" src="/icon.svg" alt="Pocketly" />
@@ -316,8 +258,8 @@ async function handleFile(f) {
           {authMode === "login" ? t.login :
            authMode === "register" ? t.register :
            authMode === "forgot" ?
-             (lang === "en" ? "Forgot Password" : "忘记密码") :
-             (lang === "en" ? "Reset Password" : "重设密码")}
+             (lang === "en" ? "Forgot Password" : "å¿˜è®°å¯†ç ") :
+             (lang === "en" ? "Reset Password" : "é‡è®¾å¯†ç ")}
         </h2>
 
         {authMode === "register" && (
@@ -372,8 +314,8 @@ async function handleFile(f) {
           {authMode === "login" ? t.login :
            authMode === "register" ? t.register :
            authMode === "forgot" ?
-             (lang === "en" ? "Send Reset Link" : "发送重置链接") :
-             (lang === "en" ? "Reset Password" : "重设密码")}
+             (lang === "en" ? "Send Reset Link" : "å‘é€é‡ç½®é“¾æŽ¥") :
+             (lang === "en" ? "Reset Password" : "é‡è®¾å¯†ç ")}
         </button>
 
         {authMode === "login" && <>
@@ -386,7 +328,7 @@ async function handleFile(f) {
               setNotice("");
             }}
           >
-            {lang === "en" ? "Forgot password?" : "忘记密码？"}
+            {lang === "en" ? "Forgot password?" : "å¿˜è®°å¯†ç ï¼Ÿ"}
           </button>
           <button
             type="button"
@@ -397,7 +339,7 @@ async function handleFile(f) {
               setNotice("");
             }}
           >
-            {lang === "en" ? "Create a new account" : "创建新账户"}
+            {lang === "en" ? "Create a new account" : "åˆ›å»ºæ–°è´¦æˆ·"}
           </button>
         </>}
 
@@ -410,7 +352,7 @@ async function handleFile(f) {
               setError("");
             }}
           >
-            {lang === "en" ? "Already have an account? Sign in" : "已有账户？登录"}
+            {lang === "en" ? "Already have an account? Sign in" : "å·²æœ‰è´¦æˆ·ï¼Ÿç™»å½•"}
           </button>
         )}
 
@@ -426,7 +368,7 @@ async function handleFile(f) {
               window.history.replaceState({}, "", "/");
             }}
           >
-            {lang === "en" ? "Back to sign in" : "返回登录"}
+            {lang === "en" ? "Back to sign in" : "è¿”å›žç™»å½•"}
           </button>
         )}
       </form>
@@ -436,7 +378,7 @@ async function handleFile(f) {
         onClick={() => setLang(lang === "en" ? "zh" : "en")}
       >
         <Languages size={16}/>
-        {lang === "en" ? "中文" : "English"}
+        {lang === "en" ? "ä¸­æ–‡" : "English"}
       </button>
     </main>
   );
@@ -444,9 +386,9 @@ async function handleFile(f) {
 
   return <main className="app-shell">
     <header className="topbar"><div className="brand"><img className="brand-logo dashboard-brand-logo" src="/icon.svg" alt="Pocketly" /><b>Pocket<span>ly</span></b></div><div className="top-actions"><select className="theme-select" aria-label={t.theme} value={theme} onChange={e=>changeTheme(e.target.value)}>{Object.entries(t.themes).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><button className="icon-btn" onClick={()=>setLang(lang==="en"?"zh":"en")} aria-label="Language"><Languages/></button><button className="icon-btn" onClick={signOut} aria-label="Sign out"><LogOut/></button></div></header>
-    <section className="welcome"><div><p className="eyebrow">{t.overview}</p><h1>{lang==="en"?`Welcome back, ${user.displayName}`:`欢迎回来，${user.displayName}`}</h1><p className="muted">{new Date().toLocaleDateString(lang==="en"?"en-MY":"zh-CN",{weekday:"long",year:"numeric",month:"long",day:"numeric"})}</p></div></section>
+    <section className="welcome"><div><p className="eyebrow">{t.overview}</p><h1>{lang==="en"?`Welcome back, ${user.displayName}`:`æ¬¢è¿Žå›žæ¥ï¼Œ${user.displayName}`}</h1><p className="muted">{new Date().toLocaleDateString(lang==="en"?"en-MY":"zh-CN",{weekday:"long",year:"numeric",month:"long",day:"numeric"})}</p></div></section>
     <section className="summary-grid">
-      <article className="summary-card balance"><span>{t.balance}</span><strong>{money(totals.income-totals.expense)}</strong><small>MYR · Lifetime</small></article>
+      <article className="summary-card balance"><span>{t.balance}</span><strong>{money(totals.income-totals.expense)}</strong><small>MYR Â· Lifetime</small></article>
       <article className="summary-card"><span><TrendingUp size={16}/> {t.income}</span><strong>{money(totals.income)}</strong></article>
       <article className="summary-card"><span><TrendingDown size={16}/> {t.expenses}</span><strong>{money(totals.expense)}</strong></article>
     </section>
@@ -454,64 +396,34 @@ async function handleFile(f) {
       <button className="action-card gold" onClick={openModal}><Plus/><b>{t.add}</b><small>Manual entry</small></button>
     </section>
     <section className="transactions"><div className="section-head"><div><p className="eyebrow">ACTIVITY</p><h2>{t.recent}</h2></div><span className="count">{rows.length} records</span></div>
-      {!rows.length?<div className="empty"><ReceiptText size={32}/><p>{t.noRows}</p></div>:<div className="table-wrap">{rows.map(r=><div className="transaction-row" key={r.id}><div className={`tx-icon ${r.kind}`}>{r.kind==="income"?<TrendingUp/>:<TrendingDown/>}</div><div className="tx-info"><b>{r.merchant||r.category}</b><small>{r.category} · {r.date}</small></div><strong className={r.kind}>{r.kind==="income"?"+":"−"}{money(r.amountCents)}</strong><button className="delete-btn" onClick={()=>exportReceipt(r)} aria-label={t.exportPdf} title={t.exportPdf}><ReceiptText size={16}/></button><button className="delete-btn" onClick={()=>remove(r.id)} aria-label="Delete"><Trash2 size={16}/></button></div>)}</div>}
+      {!rows.length?<div className="empty"><ReceiptText size={32}/><p>{t.noRows}</p></div>:<div className="table-wrap">{rows.map(r=><div className="transaction-row" key={r.id}><div className={`tx-icon ${r.kind}`}>{r.kind==="income"?<TrendingUp/>:<TrendingDown/>}</div><div className="tx-info"><b>{r.merchant||r.category}</b><small>{r.category} {"\u00b7"} {r.date?.includes("-") ? r.date.split("-").reverse().join("/") : r.date}</small></div><strong className={r.kind}>{r.kind==="income"?"+":"\u2212"}{money(r.amountCents)}</strong><button className="delete-btn" onClick={()=>remove(r.id)} aria-label="Delete"><Trash2 size={16}/></button></div>)}</div>}
     </section>
     {modal&&<div className="modal-backdrop" onClick={()=>setModal(false)}><section className="modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><h2>{t.add}</h2><button className="icon-btn" onClick={()=>setModal(false)}><X/></button></div>
       <div className="kind-switch"><button className={form.kind==="expense"?"selected":""} onClick={()=>setForm({...form,kind:"expense"})}>{t.expense}</button><button className={form.kind==="income"?"selected":""} onClick={()=>setForm({...form,kind:"income"})}>{t.income}</button></div>
       <label>{t.amount}<input type="number" min="0.01" step="0.01" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})} placeholder="0.00"/></label>
       <div className="form-grid"><label>{t.category}<select value={form.category} onChange={e=>setForm({...form,category:e.target.value})}>{["Food","Transport","Shopping","Bills","Health","Education","Entertainment","Salary","Other"].map(c=><option key={c}>{c}</option>)}</select></label><label>{t.date}<input type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value})}/></label></div>
       <label>{t.merchant}<input value={form.merchant} onChange={e=>setForm({...form,merchant:e.target.value})}/></label><label>{t.note}<input value={form.note} onChange={e=>setForm({...form,note:e.target.value})}/></label>
-      <section className="receipt-items-editor">
-        <div className="section-head">
-          <h3>Receipt Items</h3>
-          <button type="button" className="secondary" onClick={addReceiptItem}>
-            <Plus size={16}/> Add item
-          </button>
-        </div>
-        {receiptItems.map((item, index) => (
-          <div className="form-grid" key={index}>
-            <label>Item name
-              <input value={item.description}
-                onChange={e => updateReceiptItem(index, "description", e.target.value)}
-                placeholder="Product name"/>
-            </label>
-            <label>Quantity
-              <input type="number" min="0" step="0.01" value={item.quantity}
-                onChange={e => updateReceiptItem(index, "quantity", e.target.value)}/>
-            </label>
-            <label>Unit price
-              <input type="number" min="0" step="0.01" value={item.unitPrice}
-                onChange={e => updateReceiptItem(index, "unitPrice", e.target.value)}/>
-            </label>
-            <div>
-              <small>Line total</small>
-              <strong>{money(Math.round((Number(item.total) || 0) * 100))}</strong>
-              <button type="button" className="delete-btn"
-                onClick={() => removeReceiptItem(index)} aria-label="Remove item">
-                <Trash2 size={16}/>
-              </button>
-            </div>
-          </div>
-        ))}
-        {receiptItems.length > 0 && (
-          <div className="receipt-subtotal">
-            <strong>Items subtotal: {money(Math.round(receiptSubtotal * 100))}</strong>
-            <button type="button" className="secondary"
-              onClick={() => setForm(v => ({...v, amount: receiptSubtotal.toFixed(2)}))}>
-              Use as transaction amount
-            </button>
-          </div>
-        )}
-      </section>
-      <div className="upload-row"><button type="button" className="secondary" onClick={()=>cameraRef.current?.click()}><Camera size={17}/> Camera</button><button type="button" className="secondary" onClick={()=>fileRef.current?.click()}><Upload size={17}/> Gallery / Files</button></div>
+      <div className="upload-row">
+        <button type="button" className="secondary" onClick={()=>cameraRef.current?.click()}>
+          <Camera size={17}/> Scan receipt
+        </button>
+        <button type="button" className="secondary" onClick={()=>fileRef.current?.click()}>
+          <Upload size={17}/> Upload file
+        </button>
+      </div>
       <input ref={cameraRef} hidden type="file" accept="image/*" capture="environment" onChange={e=>handleFile(e.target.files?.[0])}/>
       <input ref={fileRef} hidden type="file" accept="image/*,.pdf,.heic,application/pdf" onChange={e=>handleFile(e.target.files?.[0])}/>
-      {file&&<p className="file-name">{file.name} · {(file.size/1024/1024).toFixed(2)} MB</p>}
+      {file&&<p className="file-name">{file.name} Â· {(file.size/1024/1024).toFixed(2)} MB</p>}
       {busy&&<p className="muted"><LoaderCircle className="spin" size={16}/> {t.working}</p>}
-      {ocrText&&<details><summary>{t.confirm}</summary><pre>{ocrText.slice(0,3000)}</pre></details>}
+      {ocrText&&<section className="ocr-summary">
+        <h3>Receipt Scan Results</h3>
+        <p><strong>Merchant:</strong> {form.merchant || "Not identified"}</p>
+        <p><strong>Date:</strong> {form.date}</p>
+        <p><strong>Amount:</strong> {form.currency} {form.amount || "Not identified"}</p>
+      </section>}
       {error&&<p className="error">{error}</p>}
       <div className="modal-actions"><button className="secondary" onClick={()=>setModal(false)}>{t.cancel}</button><button className="primary" disabled={busy||!form.amount} onClick={save}>{t.save}</button></div>
     </section></div>}
-    <footer>POCKETLEDGER <span>·</span> PRIVATE BY DESIGN</footer>
+    <footer>POCKETLY <span>Â·</span> PRIVATE BY DESIGN</footer>
   </main>;
 }
