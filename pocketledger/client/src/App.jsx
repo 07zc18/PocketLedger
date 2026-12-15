@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Camera, Upload, Plus, Wallet, TrendingUp, TrendingDown, ReceiptText, LogOut, Trash2, LoaderCircle, X, Eye, EyeOff } from "lucide-react";
 import { createWorker } from "tesseract.js";
 
@@ -184,6 +184,71 @@ export default function App(){
       const myrAmount = r.myrAmountCents ?? (r.currency==="MYR" || !r.currency ? r.amountCents : 0);
       return total+myrAmount;
     },0);
+  },[rows]);
+  const analytics=useMemo(()=>{
+    const now=new Date();
+    const monthStart=new Date(now.getFullYear(),now.getMonth(),1);
+    const previousStart=new Date(now.getFullYear(),now.getMonth()-1,1);
+    const nextMonthStart=new Date(now.getFullYear(),now.getMonth()+1,1);
+    const months=Array.from({length:6},(_,index)=>{
+      const date=new Date(now.getFullYear(),now.getMonth()-(5-index),1);
+      return {
+        key:`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}`,
+        label:date.toLocaleDateString("en-MY",{month:"short"}),
+        total:0
+      };
+    });
+    const monthByKey=new Map(months.map(month=>[month.key,month]));
+    const firstMonthStart=new Date(now.getFullYear(),now.getMonth()-5,1);
+    const categories=new Map();
+    let currentMonth=0;
+    let previousMonth=0;
+    let unconvertedCount=0;
+
+    rows.forEach(row=>{
+      if(row.kind!=="expense" || !row.date) return;
+      const date=new Date(`${String(row.date).slice(0,10)}T00:00:00`);
+      if(Number.isNaN(date.getTime())) return;
+
+      const hasMyrValue=row.myrAmountCents!=null || row.currency==="MYR" || !row.currency;
+      if(!hasMyrValue){
+        if(date>=firstMonthStart && date<nextMonthStart) unconvertedCount++;
+        return;
+      }
+      const amount=Number(row.myrAmountCents ?? row.amountCents ?? 0);
+      if(!Number.isFinite(amount) || amount<0) return;
+
+      if(date>=monthStart && date<nextMonthStart){
+        currentMonth+=amount;
+        const category=row.category||"Other";
+        categories.set(category,(categories.get(category)||0)+amount);
+      }
+      if(date>=previousStart && date<monthStart) previousMonth+=amount;
+
+      const key=`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}`;
+      const month=monthByKey.get(key);
+      if(month) month.total+=amount;
+    });
+
+    const categoryList=[...categories.entries()]
+      .map(([name,total])=>({name,total}))
+      .sort((a,b)=>b.total-a.total);
+    const topCategory=categoryList[0]||null;
+    const maxMonth=Math.max(1,...months.map(month=>month.total));
+    const change=previousMonth>0
+      ? ((currentMonth-previousMonth)/previousMonth)*100
+      : null;
+
+    return {
+      months,
+      maxMonth,
+      categories:categoryList.slice(0,6),
+      topCategory,
+      currentMonth,
+      previousMonth,
+      change,
+      unconvertedCount
+    };
   },[rows]);
   async function authSubmit(e){
     e.preventDefault();
@@ -516,6 +581,77 @@ async function save(){
       <article className="summary-card balance"><span>Monthly Expenses</span><strong>{money(monthlyExpenses)}</strong><small>MYR · This month</small></article>
       <article className="summary-card"><span><TrendingUp size={16}/> {t.income}</span><strong>{money(totals.income)}</strong></article>
       <article className="summary-card"><span><TrendingDown size={16}/> {t.expenses}</span><strong>{money(totals.expense)}</strong></article>
+    </section>
+    <section className="analytics-section">
+      <div className="analytics-heading">
+        <div>
+          <p className="eyebrow">SPENDING OVERVIEW</p>
+          <h2>Spending Analytics</h2>
+          <p className="muted">Your expense patterns across the last six months</p>
+        </div>
+        <span className="analytics-period">6 MONTHS</span>
+      </div>
+      <div className="analytics-grid">
+        <article className="analytics-card trend-card">
+          <div className="analytics-card-heading">
+            <div><small>EXPENSE TREND</small><h3>Monthly spending</h3></div>
+            <strong>{money(analytics.currentMonth)}</strong>
+          </div>
+          <div className="trend-chart" role="img" aria-label="Monthly expense totals for the last six months">
+            {analytics.months.map(month=>(
+              <div className="trend-column" key={month.key}>
+                <span className="trend-value">{month.total>0?`RM ${new Intl.NumberFormat("en-MY",{notation:"compact",maximumFractionDigits:1}).format(month.total/100)}`:"—"}</span>
+                <div className="trend-track">
+                  <div className="trend-bar" style={{height:`${month.total>0?Math.max(5,(month.total/analytics.maxMonth)*100):0}%`}}/>
+                </div>
+                <small>{month.label}</small>
+              </div>
+            ))}
+          </div>
+          <div className="trend-comparison">
+            <span>Compared with last month</span>
+            {analytics.change===null ? (
+              <strong>{analytics.previousMonth===0?"No previous-month baseline":"—"}</strong>
+            ) : (
+              <strong className={analytics.change>0?"trend-up":analytics.change<0?"trend-down":""}>
+                {analytics.change>0?"+":""}{analytics.change.toFixed(1)}%
+                <small>{analytics.change>0?" more":analytics.change<0?" less":" no change"}</small>
+              </strong>
+            )}
+          </div>
+        </article>
+        <article className="analytics-card category-card">
+          <div className="analytics-card-heading">
+            <div><small>THIS MONTH</small><h3>By category</h3></div>
+          </div>
+          {analytics.categories.length ? (
+            <div className="category-breakdown">
+              {analytics.categories.map(category=>(
+                <div className="category-item" key={category.name}>
+                  <div className="category-label"><span>{category.name}</span><strong>{money(category.total)}</strong></div>
+                  <div className="category-track">
+                    <div className="category-bar" style={{width:`${analytics.currentMonth>0?(category.total/analytics.currentMonth)*100:0}%`}}/>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="analytics-empty">No expenses recorded this month.</div>
+          )}
+          {analytics.topCategory&&(
+            <div className="top-category">
+              <small>TOP SPENDING CATEGORY</small>
+              <strong>{analytics.topCategory.name}</strong>
+              <span>{money(analytics.topCategory.total)} this month</span>
+            </div>
+          )}
+        </article>
+      </div>
+      {analytics.unconvertedCount>0&&(
+        <p className="analytics-note">
+          {analytics.unconvertedCount} foreign-currency expense {analytics.unconvertedCount===1?"record is":"records are"} missing a MYR conversion and {analytics.unconvertedCount===1?"is":"are"} excluded from these totals.
+        </p>
+      )}
     </section>
     <section className="action-grid">
       <button className="action-card gold" onClick={openModal}><Plus/><b>{t.add}</b><small>Manual entry</small></button>
