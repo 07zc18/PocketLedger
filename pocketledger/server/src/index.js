@@ -1,4 +1,4 @@
-﻿import express from "express";
+import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
@@ -57,6 +57,47 @@ const asyncRoute = (handler) => (req, res, next) => {
   Promise.resolve(handler(req, res, next)).catch(next);
 };
 
+const supportedCurrencies = new Set([
+  "MYR", "USD", "SGD", "GBP", "EUR",
+  "AUD", "JPY", "CNY", "THB", "IDR"
+]);
+
+const exchangeRateCache = new Map();
+const EXCHANGE_RATE_CACHE_MS = 60 * 60 * 1000;
+
+async function getMyrRate(currency) {
+  if (currency === "MYR") return 1;
+
+  const cached = exchangeRateCache.get(currency);
+
+  if (cached && Date.now() - cached.timestamp < EXCHANGE_RATE_CACHE_MS) {
+    return cached.rate;
+  }
+
+  const response = await fetch(
+    `https://api.frankfurter.app/latest?from=${currency}&to=MYR`,
+    { signal: AbortSignal.timeout(10000) }
+  );
+
+  if (!response.ok) {
+    throw new Error("Exchange rate service is unavailable.");
+  }
+
+  const data = await response.json();
+  const rate = Number(data?.rates?.MYR);
+
+  if (!Number.isFinite(rate) || rate <= 0) {
+    throw new Error("A valid MYR exchange rate was not returned.");
+  }
+
+  exchangeRateCache.set(currency, {
+    rate,
+    timestamp: Date.now()
+  });
+
+  return rate;
+}
+
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 20,
@@ -83,6 +124,42 @@ app.get("/api/auth/me", asyncRoute(requireAuth), (req, res) => {
   res.json({ user: req.user });
 });
 
+// Currency conversion preview
+app.get(
+  "/api/currency/convert",
+  asyncRoute(requireAuth),
+  asyncRoute(async (req, res) => {
+    const currency = String(req.query.from || "").toUpperCase();
+    const amount = Number(req.query.amount);
+
+    if (
+      !supportedCurrencies.has(currency) ||
+      !Number.isFinite(amount) ||
+      amount <= 0 ||
+      amount > 100000000
+    ) {
+      return res.status(400).json({
+        error: "Invalid currency or amount."
+      });
+    }
+
+    try {
+      const rate = await getMyrRate(currency);
+
+      res.json({
+        currency,
+        amount,
+        rate,
+        myrAmount: Number((amount * rate).toFixed(2))
+      });
+    } catch {
+      res.status(503).json({
+        error: "Unable to retrieve the exchange rate. Please try again."
+      });
+    }
+  })
+);
+
 // Theme
 app.put("/api/auth/theme", asyncRoute(requireAuth), asyncRoute(async (req, res) => {
   const allowedThemes = new Set(["purple", "black", "white", "warm", "tech"]);
@@ -101,20 +178,7 @@ app.put("/api/auth/theme", asyncRoute(requireAuth), asyncRoute(async (req, res) 
 }));
 
 // Receipt uploads
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, env.UPLOAD_DIR),
-  filename: (_req, file, cb) => {
-    const extensions = {
-      "image/jpeg": ".jpg",
-      "image/png": ".png",
-      "image/webp": ".webp",
-      "image/heic": ".heic",
-      "application/pdf": ".pdf"
-    };
-
-    cb(null, `${randomUUID()}${extensions[file.mimetype] || ".bin"}`);
-  }
-});
+const storage = multer.memoryStorage();
 
 const allowed = new Set([
   "image/jpeg",
@@ -176,6 +240,7 @@ function hasValidFileSignature(buffer, mimeType) {
   return false;
 }
 
+// Receipt uploads stored in Turso
 app.post(
   "/api/attachments",
   asyncRoute(requireAuth),
@@ -193,18 +258,12 @@ app.post(
         });
       }
 
-      try {
-        const fileBuffer = await fs.promises.readFile(req.file.path);
+      const fileBuffer = req.file.buffer;
 
-        if (!hasValidFileSignature(fileBuffer, req.file.mimetype)) {
-          await fs.promises.unlink(req.file.path).catch(() => {});
-          return res.status(400).json({
-            error: "File content does not match its declared file type."
-          });
-        }
-      } catch (error) {
-        await fs.promises.unlink(req.file.path).catch(() => {});
-        return next(error);
+      if (!hasValidFileSignature(fileBuffer, req.file.mimetype)) {
+        return res.status(400).json({
+          error: "File content does not match its declared file type."
+        });
       }
 
       const id = randomUUID();
@@ -215,15 +274,16 @@ app.post(
       try {
         await db.execute({
           sql: `INSERT INTO attachments
-            (id, user_id, original_name, stored_name, mime_type, size_bytes)
-            VALUES (?, ?, ?, ?, ?, ?)`,
+            (id, user_id, original_name, stored_name, mime_type, size_bytes, file_data)
+            VALUES (?, ?, ?, ?, ?, ?, ?)`,
           args: [
             id,
             req.user.id,
             originalName,
-            req.file.filename,
+            `${id}.blob`,
             req.file.mimetype,
-            req.file.size
+            req.file.size,
+            fileBuffer
           ]
         });
 
@@ -236,20 +296,52 @@ app.post(
           }
         });
       } catch (error) {
-        await fs.promises.unlink(req.file.path).catch(() => {});
         return next(error);
       }
     });
   }
 );
 
-// Receipt download
+// List receipts belonging to the signed-in user
+app.get(
+  "/api/attachments",
+  asyncRoute(requireAuth),
+  asyncRoute(async (req, res) => {
+    const result = await db.execute({
+      sql: `SELECT
+        a.id,
+        a.original_name AS name,
+        a.mime_type AS mimeType,
+        a.size_bytes AS size,
+        a.created_at AS createdAt,
+        t.merchant AS merchant,
+        t.transaction_date AS transactionDate,
+        t.amount_cents AS amountCents,
+        t.currency AS currency,
+        t.myr_amount_cents AS myrAmountCents,
+        t.exchange_rate AS exchangeRate
+        FROM attachments a
+        LEFT JOIN transactions t
+          ON t.attachment_id = a.id AND t.user_id = a.user_id
+        WHERE a.user_id = ?
+        ORDER BY a.created_at DESC`,
+      args: [req.user.id]
+    });
+
+    res.json({ attachments: result.rows });
+  })
+);
+
+// Preview or download receipt
 app.get(
   "/api/attachments/:id",
   asyncRoute(requireAuth),
   asyncRoute(async (req, res) => {
     const result = await db.execute({
-      sql: "SELECT * FROM attachments WHERE id = ? AND user_id = ?",
+      sql: `SELECT id, original_name, stored_name, mime_type,
+        size_bytes, file_data
+        FROM attachments
+        WHERE id = ? AND user_id = ?`,
       args: [req.params.id, req.user.id]
     });
 
@@ -258,6 +350,31 @@ app.get(
     if (!row) {
       return res.status(404).json({
         error: "Attachment not found."
+      });
+    }
+
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, no-store");
+
+    if (row.file_data) {
+      const data = Buffer.from(row.file_data);
+      const safeName = String(row.original_name || "receipt")
+        .replace(/[\r\n"]/g, "_");
+
+      res.setHeader("Content-Type", row.mime_type);
+      res.setHeader("Content-Length", data.length);
+      res.setHeader(
+        "Content-Disposition",
+        `inline; filename="${safeName}"`
+      );
+
+      return res.send(data);
+    }
+
+    // Legacy fallback for receipts stored on disk
+    if (!row.stored_name) {
+      return res.status(404).json({
+        error: "Receipt file not found."
       });
     }
 
@@ -283,6 +400,28 @@ app.get(
   })
 );
 
+// Delete receipt without deleting its transaction
+app.delete(
+  "/api/attachments/:id",
+  asyncRoute(requireAuth),
+  asyncRoute(async (req, res) => {
+    await db.batch([
+      {
+        sql: `UPDATE transactions
+          SET attachment_id = NULL
+          WHERE attachment_id = ? AND user_id = ?`,
+        args: [req.params.id, req.user.id]
+      },
+      {
+        sql: `DELETE FROM attachments
+          WHERE id = ? AND user_id = ?`,
+        args: [req.params.id, req.user.id]
+      }
+    ], "write");
+
+    res.json({ ok: true });
+  })
+);
 // Transaction list
 app.get(
   "/api/transactions",
@@ -298,7 +437,9 @@ app.get(
         merchant,
         note,
         transaction_date AS date,
-        attachment_id AS attachmentId
+        attachment_id AS attachmentId,
+        myr_amount_cents AS myrAmountCents,
+        exchange_rate AS exchangeRate
         FROM transactions
         WHERE user_id = ?
         ORDER BY transaction_date DESC, created_at DESC
@@ -331,6 +472,36 @@ app.post(
     ) {
       return res.status(400).json({
         error: "Invalid transaction details."
+      });
+    }
+
+    const currency = String(b.currency || "MYR").toUpperCase();
+
+    if (!supportedCurrencies.has(currency)) {
+      return res.status(400).json({
+        error: "Unsupported currency."
+      });
+    }
+
+    let exchangeRate;
+
+    try {
+      exchangeRate = await getMyrRate(currency);
+    } catch {
+      return res.status(503).json({
+        error: "Unable to retrieve the exchange rate. Please try again."
+      });
+    }
+
+    const amountCents = Math.round(amount * 100);
+    const myrAmountCents = Math.round(amount * exchangeRate * 100);
+
+    if (
+      !Number.isSafeInteger(amountCents) ||
+      !Number.isSafeInteger(myrAmountCents)
+    ) {
+      return res.status(400).json({
+        error: "The converted amount is too large."
       });
     }
 
@@ -384,15 +555,18 @@ app.post(
 
     const statements = [{
       sql: `INSERT INTO transactions
-        (id, user_id, kind, amount_cents, currency, category, merchant,
-         note, transaction_date, attachment_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, user_id, kind, amount_cents, currency, myr_amount_cents,
+         exchange_rate, category, merchant, note, transaction_date,
+         attachment_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         id,
         req.user.id,
         b.kind,
-        Math.round(amount * 100),
-        String(b.currency || "MYR").slice(0, 3),
+        amountCents,
+        currency,
+        myrAmountCents,
+        exchangeRate,
         b.category.trim().slice(0, 60),
         String(b.merchant || "").slice(0, 120),
         String(b.note || "").slice(0, 500),

@@ -1,13 +1,23 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Upload, Plus, Wallet, TrendingUp, TrendingDown, ReceiptText, Languages, LogOut, Trash2, LoaderCircle, X, Eye, EyeOff } from "lucide-react";
+﻿import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Camera, Upload, Plus, Wallet, TrendingUp, TrendingDown, ReceiptText, LogOut, Trash2, LoaderCircle, X, Eye, EyeOff } from "lucide-react";
 import { createWorker } from "tesseract.js";
 
 const API = "";
-const dict = {
-  en: { overview:"Overview", income:"Income", expenses:"Expenses", balance:"Balance", add:"Add transaction", scan:"Scan receipt", upload:"Upload file", recent:"Recent transactions", date:"Date", amount:"Amount", category:"Category", merchant:"Merchant", note:"Note", save:"Save transaction", cancel:"Cancel", expense:"Expense", login:"Sign in", register:"Create account", email:"Email", password:"Password", name:"Name", logout:"Sign out", noRows:"No transactions yet", working:"Reading receiptâ€¦", confirm:"Review OCR result", theme:"Theme", themes:{purple:"Purple Glass",black:"Premium Black Gold",white:"Minimal White Green",warm:"Warm Cozy",tech:"Dark Tech"} },
-  zh: { overview:"æ€»è§ˆ", income:"æ”¶å…¥", expenses:"æ”¯å‡º", balance:"ä½™é¢", add:"æ–°å¢žè®°å½•", scan:"æ‰«ææ”¶æ®", upload:"ä¸Šä¼ æ–‡ä»¶", recent:"æœ€è¿‘äº¤æ˜“", date:"æ—¥æœŸ", amount:"é‡‘é¢", category:"ç±»åˆ«", merchant:"å•†å®¶", note:"å¤‡æ³¨", save:"ä¿å­˜è®°å½•", cancel:"å–æ¶ˆ", expense:"æ”¯å‡º", login:"ç™»å½•", register:"åˆ›å»ºè´¦æˆ·", email:"ç”µå­é‚®ä»¶", password:"å¯†ç ", name:"å§“å", logout:"é€€å‡ºç™»å½•", noRows:"æš‚æ— äº¤æ˜“è®°å½•", working:"æ­£åœ¨è¯†åˆ«æ”¶æ®â€¦", confirm:"ç¡®è®¤ OCR ç»“æžœ", theme:"ä¸»é¢˜", themes:{purple:"ç´«è‰²çŽ»ç’ƒ",black:"é»‘é‡‘é«˜çº§",white:"ç™½ç»¿ç®€çº¦",warm:"å¥¶æ²¹æš–è‰²",tech:"è“ç´«ç§‘æŠ€"} }
+const t = {
+  overview:"Overview", income:"Income", expenses:"Expenses",
+  balance:"Balance", add:"Add transaction", scan:"Scan receipt",
+  upload:"Upload file", recent:"Recent transactions", date:"Date",
+  amount:"Amount", category:"Category", merchant:"Merchant",
+  note:"Note", save:"Save transaction", cancel:"Cancel",
+  expense:"Expense", login:"Sign in", register:"Create account",
+  email:"Email", password:"Password", name:"Name", logout:"Sign out",
+  noRows:"No transactions yet", working:"Reading receipt...",
+  confirm:"Confirm", theme:"Theme", themes:"Themes",
+  purple:"Purple", black:"Black", white:"White", warm:"Warm", tech:"Tech"
 };
 const money = n => new Intl.NumberFormat("en-MY",{style:"currency",currency:"MYR"}).format((n||0)/100);
+const currencyMoney = (amount, currency="MYR") => new Intl.NumberFormat("en-MY",{style:"currency",currency}).format(Number(amount)||0);
+const supportedCurrencies = ["MYR","USD","SGD","GBP","EUR","AUD","JPY","CNY","THB","IDR"];
 const today = () => new Date().toISOString().slice(0,10);
 
 async function api(url, options={}) {
@@ -18,9 +28,9 @@ async function api(url, options={}) {
 }
 
 export default function App(){
-  const [lang,setLang]=useState(localStorage.getItem("pl_lang")||"en");
-  const [theme,setTheme]=useState("purple");
-  const t=dict[lang];
+
+  const [theme,setTheme]=useState("black");
+
   const [user,setUser]=useState(null);
   const [resetToken,setResetToken]=useState(
     () =>
@@ -39,25 +49,142 @@ export default function App(){
   const [notice,setNotice]=useState("");
   const [auth,setAuth]=useState({email:"",password:"",displayName:""});
   const [rows,setRows]=useState([]), [modal,setModal]=useState(false), [busy,setBusy]=useState(false);
+  const [selectedTransaction,setSelectedTransaction]=useState(null);
+  const [receipts,setReceipts]=useState([]);
+  const [showReceiptVault,setShowReceiptVault]=useState(false);
+  const [receiptPreview,setReceiptPreview]=useState(null);
+  const [receiptBusy,setReceiptBusy]=useState(false);
   const [form,setForm]=useState({kind:"expense",amount:"",currency:"MYR",category:"Food",merchant:"",note:"",date:today(),attachmentId:""});
+  const [currencyPreview,setCurrencyPreview]=useState(null);
 
   const [file,setFile]=useState(null), [ocrText,setOcrText]=useState(""), [error,setError]=useState("");
   const cameraRef=useRef(null), fileRef=useRef(null);
 
   async function refresh(){ const d=await api("/api/transactions"); setRows(d.transactions); }
-  useEffect(()=>{ api("/api/auth/me").then(d=>{setUser(d.user);return refresh()}).catch(()=>{}); },[]);
+  async function refreshReceipts(){
+    const d=await api("/api/attachments");
+    setReceipts(d.attachments || []);
+  }
+  async function previewReceipt(receipt){
+    setReceiptBusy(true);
+    try{
+      const response=await fetch(`${API}/api/attachments/${encodeURIComponent(receipt.id)}`,{credentials:"include"});
+      if(!response.ok) throw new Error("Unable to open receipt.");
+      const blob=await response.blob();
+      const url=URL.createObjectURL(blob);
+      setReceiptPreview({url,name:receipt.name,mimeType:receipt.mimeType});
+    }catch(e){
+      setError(e.message);
+    }finally{
+      setReceiptBusy(false);
+    }
+  }
+  function closeReceiptPreview(){
+    if(receiptPreview?.url) URL.revokeObjectURL(receiptPreview.url);
+    setReceiptPreview(null);
+  }
+  async function downloadReceipt(receipt){
+    try{
+      const response=await fetch(`${API}/api/attachments/${encodeURIComponent(receipt.id)}`,{credentials:"include"});
+      if(!response.ok) throw new Error("Unable to download receipt.");
+      const blob=await response.blob();
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement("a");
+      link.href=url;
+      link.download=receipt.name || "receipt";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    }catch(e){
+      setError(e.message);
+    }
+  }
+  async function deleteReceipt(receipt){
+    if(!window.confirm(`Delete receipt "${receipt.name}"? The transaction will remain.`)) return;
+    try{
+      await api(`/api/attachments/${encodeURIComponent(receipt.id)}`,{method:"DELETE"});
+      setReceipts(current=>current.filter(item=>item.id!==receipt.id));
+      await refresh();
+    }catch(e){
+      setError(e.message);
+    }
+  }
+  useEffect(()=>{ api("/api/auth/me").then(async d=>{setUser(d.user);await refresh();await refreshReceipts();}).catch(()=>{}); },[]);
   useEffect(() => {
     if (resetToken) {
       // Remove the reset token from the address bar immediately.
       window.history.replaceState({}, "", window.location.pathname);
     }
   }, []);
+  useEffect(()=>{if(user){const saved=user.theme||localStorage.getItem(`pl_theme_${user.id}`)||"black";setTheme(saved);document.documentElement.dataset.theme=saved;}},[user]);
+  useEffect(()=>{
+    const amount = Number(form.amount);
 
-  useEffect(()=>{localStorage.setItem("pl_lang",lang)},[lang]);
-  useEffect(()=>{if(user){const saved=user.theme||localStorage.getItem(`pl_theme_${user.id}`)||"purple";setTheme(saved);document.documentElement.dataset.theme=saved;}},[user]);
+    if (!form.amount || !Number.isFinite(amount) || amount <= 0) {
+      setCurrencyPreview(null);
+      return;
+    }
+
+    if (form.currency === "MYR") {
+      setCurrencyPreview({myrAmount:amount,rate:1,loading:false});
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    setCurrencyPreview({loading:true});
+
+    const timer = setTimeout(async()=>{
+      try {
+        const result = await api(
+          `/api/currency/convert?from=${encodeURIComponent(form.currency)}&amount=${encodeURIComponent(amount)}`,
+          {signal:controller.signal}
+        );
+
+        if (active) {
+          setCurrencyPreview({
+            myrAmount:result.myrAmount,
+            rate:result.rate,
+            loading:false
+          });
+        }
+      } catch (error) {
+        if (active && error.name !== "AbortError") {
+          setCurrencyPreview({error:error.message,loading:false});
+        }
+      }
+    },350);
+
+    return ()=>{
+      active = false;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  },[form.amount,form.currency]);
   async function changeTheme(value){setTheme(value);document.documentElement.dataset.theme=value;if(user){localStorage.setItem(`pl_theme_${user.id}`,value);try{await api("/api/auth/theme",{method:"PUT",body:JSON.stringify({theme:value})});}catch(e){setError(e.message);}}}
 
-  const totals=useMemo(()=>rows.reduce((a,r)=>{a[r.kind]+=r.amountCents;return a},{income:0,expense:0}),[rows]);
+  const totals=useMemo(()=>rows.reduce((a,r)=>{
+    const myrAmount = r.myrAmountCents ?? (r.currency==="MYR" || !r.currency ? r.amountCents : 0);
+    a[r.kind] += myrAmount;
+    return a;
+  },{income:0,expense:0}),[rows]);
+  const monthlyExpenses=useMemo(()=>{
+    const now=new Date();
+    const month=now.getMonth();
+    const year=now.getFullYear();
+
+    return rows.reduce((total,r)=>{
+      if(r.kind!=="expense" || !r.date) return total;
+
+      const date=new Date(`${String(r.date).slice(0,10)}T00:00:00`);
+      if(Number.isNaN(date.getTime()) || date.getFullYear()!==year || date.getMonth()!==month) return total;
+
+      const myrAmount = r.myrAmountCents ?? (r.currency==="MYR" || !r.currency ? r.amountCents : 0);
+      return total+myrAmount;
+    },0);
+  },[rows]);
   async function authSubmit(e){
     e.preventDefault();
     setError("");
@@ -95,11 +222,12 @@ export default function App(){
       });
       setUser(d.user);
       await refresh();
+      await refreshReceipts();
     } catch(e) {
       setError(e.message);
     }
   }
-  async function signOut(){await api("/api/auth/logout",{method:"POST"});setUser(null);setRows([])}
+  async function signOut(){await api("/api/auth/logout",{method:"POST"});setUser(null);setRows([]);setReceipts([]);closeReceiptPreview()}
   function openModal(){setForm({kind:"expense",amount:"",currency:"MYR",category:"Food",merchant:"",note:"",date:today(),attachmentId:""});setFile(null);setOcrText("");
     setModal(true)}
 
@@ -123,7 +251,10 @@ async function handleFile(f) {
     worker = await createWorker("eng+chi_sim", undefined, {
       workerPath: "/tesseract/worker.min.js",
       corePath: "/tesseract/",
-      langPath: "/tesseract/lang/"
+      langPath: "/tesseract/lang/",
+      logger: (message) => {
+        console.log("[Tesseract]", message.status, message.progress);
+      }
     });
 
     const result = await worker.recognize(f);
@@ -141,12 +272,12 @@ async function handleFile(f) {
       merchant = "Chef V Western Food";
     } else {
       const merchantLine = lines.find(line =>
-        /\b(mall|plaza|centre|center)\b\s*[-–—:]\s*[A-Z]/i.test(line)
+        /\b(mall|plaza|centre|center)\b\s*[-\u2013\u2014\u201D:]\s*[A-Z]/i.test(line)
       );
 
       if (merchantLine) {
         const match = merchantLine.match(
-          /\b(?:mall|plaza|centre|center)\b\s*[-–—:]\s*(.+)$/i
+          /\b(?:mall|plaza|centre|center)\b\s*[-\u2013\u2014\u201D:]\s*(.+)$/i
         );
 
         merchant = match?.[1]
@@ -243,7 +374,7 @@ async function save(){
       let attachmentId="";
       if(file){const fd=new FormData();fd.append("file",file);const up=await api("/api/attachments",{method:"POST",body:fd});attachmentId=up.attachment.id;}
       await api("/api/transactions",{method:"POST",body:JSON.stringify({...form,amount:Number(form.amount),attachmentId})});
-      setModal(false);await refresh();
+      setModal(false);await refresh();await refreshReceipts();
     }catch(e){setError(e.message)}finally{setBusy(false)}
   }
   async function remove(id){if(!confirm("Delete this transaction?"))return;try{await api(`/api/transactions/${id}`,{method:"DELETE"});await refresh()}catch(e){setError(e.message)}}
@@ -258,8 +389,8 @@ async function save(){
           {authMode === "login" ? t.login :
            authMode === "register" ? t.register :
            authMode === "forgot" ?
-             (lang === "en" ? "Forgot Password" : "å¿˜è®°å¯†ç ") :
-             (lang === "en" ? "Reset Password" : "é‡è®¾å¯†ç ")}
+             "Forgot Password" :
+             "Reset Password"}
         </h2>
 
         {authMode === "register" && (
@@ -314,8 +445,8 @@ async function save(){
           {authMode === "login" ? t.login :
            authMode === "register" ? t.register :
            authMode === "forgot" ?
-             (lang === "en" ? "Send Reset Link" : "å‘é€é‡ç½®é“¾æŽ¥") :
-             (lang === "en" ? "Reset Password" : "é‡è®¾å¯†ç ")}
+             "Send Reset Link" :
+             "Reset Password"}
         </button>
 
         {authMode === "login" && <>
@@ -328,7 +459,7 @@ async function save(){
               setNotice("");
             }}
           >
-            {lang === "en" ? "Forgot password?" : "å¿˜è®°å¯†ç ï¼Ÿ"}
+            Forgot password?
           </button>
           <button
             type="button"
@@ -339,7 +470,7 @@ async function save(){
               setNotice("");
             }}
           >
-            {lang === "en" ? "Create a new account" : "åˆ›å»ºæ–°è´¦æˆ·"}
+            Create a new account
           </button>
         </>}
 
@@ -352,7 +483,7 @@ async function save(){
               setError("");
             }}
           >
-            {lang === "en" ? "Already have an account? Sign in" : "å·²æœ‰è´¦æˆ·ï¼Ÿç™»å½•"}
+            Already have an account? Sign in
           </button>
         )}
 
@@ -368,39 +499,96 @@ async function save(){
               window.history.replaceState({}, "", "/");
             }}
           >
-            {lang === "en" ? "Back to sign in" : "è¿”å›žç™»å½•"}
+            Back to sign in
           </button>
         )}
       </form>
 
-      <button
-        className="language"
-        onClick={() => setLang(lang === "en" ? "zh" : "en")}
-      >
-        <Languages size={16}/>
-        {lang === "en" ? "ä¸­æ–‡" : "English"}
-      </button>
+
     </main>
   );
 
 
   return <main className="app-shell">
-    <header className="topbar"><div className="brand"><img className="brand-logo dashboard-brand-logo" src="/icon.svg" alt="Pocketly" /><b>Pocket<span>ly</span></b></div><div className="top-actions"><select className="theme-select" aria-label={t.theme} value={theme} onChange={e=>changeTheme(e.target.value)}>{Object.entries(t.themes).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><button className="icon-btn" onClick={()=>setLang(lang==="en"?"zh":"en")} aria-label="Language"><Languages/></button><button className="icon-btn" onClick={signOut} aria-label="Sign out"><LogOut/></button></div></header>
-    <section className="welcome"><div><p className="eyebrow">{t.overview}</p><h1>{lang==="en"?`Welcome back, ${user.displayName}`:`æ¬¢è¿Žå›žæ¥ï¼Œ${user.displayName}`}</h1><p className="muted">{new Date().toLocaleDateString(lang==="en"?"en-MY":"zh-CN",{weekday:"long",year:"numeric",month:"long",day:"numeric"})}</p></div></section>
+    <header className="topbar"><div className="brand"><img className="brand-logo dashboard-brand-logo" src="/icon.svg" alt="Pocketly" /><b>Pocket<span>ly</span></b></div><div className="top-actions"><button className="icon-btn" onClick={signOut} aria-label="Sign out"><LogOut/></button></div></header>
+    <section className="welcome"><div><p className="eyebrow">{t.overview}</p><h1>{`Welcome back, ${user.displayName}`}</h1><p className="muted">{new Date().toLocaleDateString("en-MY",{weekday:"long",year:"numeric",month:"long",day:"numeric"})}</p></div></section>
     <section className="summary-grid">
-      <article className="summary-card balance"><span>{t.balance}</span><strong>{money(totals.income-totals.expense)}</strong><small>MYR Â· Lifetime</small></article>
+      <article className="summary-card balance"><span>Monthly Expenses</span><strong>{money(monthlyExpenses)}</strong><small>MYR · This month</small></article>
       <article className="summary-card"><span><TrendingUp size={16}/> {t.income}</span><strong>{money(totals.income)}</strong></article>
       <article className="summary-card"><span><TrendingDown size={16}/> {t.expenses}</span><strong>{money(totals.expense)}</strong></article>
     </section>
     <section className="action-grid">
       <button className="action-card gold" onClick={openModal}><Plus/><b>{t.add}</b><small>Manual entry</small></button>
+      <button className="action-card" onClick={()=>setShowReceiptVault(true)}><ReceiptText/><b>Receipt Vault</b><small>{receipts.length} receipts saved</small></button>
     </section>
-    <section className="transactions"><div className="section-head"><div><p className="eyebrow">ACTIVITY</p><h2>{t.recent}</h2></div><span className="count">{rows.length} records</span></div>
-      {!rows.length?<div className="empty"><ReceiptText size={32}/><p>{t.noRows}</p></div>:<div className="table-wrap">{rows.map(r=><div className="transaction-row" key={r.id}><div className={`tx-icon ${r.kind}`}>{r.kind==="income"?<TrendingUp/>:<TrendingDown/>}</div><div className="tx-info"><b>{r.merchant||r.category}</b><small>{r.category} {"\u00b7"} {r.date?.includes("-") ? r.date.split("-").reverse().join("/") : r.date}</small></div><strong className={r.kind}>{r.kind==="income"?"+":"\u2212"}{money(r.amountCents)}</strong><button className="delete-btn" onClick={()=>remove(r.id)} aria-label="Delete"><Trash2 size={16}/></button></div>)}</div>}
+    {showReceiptVault&&<div className="modal-backdrop" onClick={()=>setShowReceiptVault(false)}><section className="modal receipt-vault-modal" onClick={e=>e.stopPropagation()}>
+      <div className="modal-head">
+        <div><p className="eyebrow">YOUR DOCUMENTS</p><h2>Receipt Vault</h2></div>
+        <span className="count">{receipts.length} receipts</span><button className="icon-btn" onClick={()=>setShowReceiptVault(false)} aria-label="Close"><X/></button>
+      </div>
+      {!receipts.length ? (
+        <div className="vault-empty"><ReceiptText size={30}/><p>No receipts uploaded yet</p><small>Receipts you upload will be saved here.</small></div>
+      ) : (
+        <div className="vault-list">
+          {receipts.map(receipt=>(
+            <article className="vault-row" key={receipt.id}>
+              <div className="vault-file-icon"><ReceiptText size={20}/></div>
+              <div className="vault-info">
+                <b>{receipt.merchant || receipt.name}</b>
+                <small>{receipt.transactionDate ? (receipt.transactionDate.includes("-") ? receipt.transactionDate.split("-").reverse().join("/") : receipt.transactionDate) : "Not linked to a transaction"}</small>
+                <small className="vault-filename">{receipt.name}</small>
+              </div>
+              <div className="vault-meta">
+                {receipt.amountCents != null ? (
+                  <strong>
+                    {currencyMoney(receipt.amountCents / 100, receipt.currency || "MYR")}
+                    {(receipt.currency || "MYR") !== "MYR" && receipt.myrAmountCents != null && (
+                      <small className="currency-subline">≈ {money(receipt.myrAmountCents)} MYR</small>
+                    )}
+                  </strong>
+                ) : <small>Unlinked</small>}
+                <div className="vault-actions">
+                  <button type="button" className="vault-btn" title="Preview" onClick={()=>previewReceipt(receipt)}><Eye size={16}/></button>
+                  <button type="button" className="vault-btn" title="Download" onClick={()=>downloadReceipt(receipt)}><Upload size={16}/></button>
+                  <button type="button" className="vault-btn danger" title="Delete receipt" onClick={()=>deleteReceipt(receipt)}><Trash2 size={16}/></button>
+                </div>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </section></div>}
+    <section className="transactions"><div className="modal-head"><div><p className="eyebrow">ACTIVITY</p><h2>{t.recent}</h2></div><span className="count">{rows.length} records</span></div>
+      {!rows.length?<div className="empty"><ReceiptText size={32}/><p>{t.noRows}</p></div>:<div className="table-wrap">{rows.map(r=><div className="transaction-row" key={r.id} role="button" tabIndex={0} onClick={()=>setSelectedTransaction(r)} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();setSelectedTransaction(r)}}}><div className={`tx-icon ${r.kind}`}>{r.kind==="income"?<TrendingUp/>:<TrendingDown/>}</div><div className="tx-info"><b>{r.merchant||r.category}</b><small>{r.category} {"\u00b7"} {r.date?.includes("-") ? r.date.split("-").reverse().join("/") : r.date}</small></div><strong className={r.kind}>
+  {r.kind==="income"?"+":"\u2212"}{currencyMoney((r.amountCents||0)/100,r.currency||"MYR")}
+  {(r.currency||"MYR")!=="MYR"&&r.myrAmountCents!=null&&<small className="currency-subline">≈ {money(r.myrAmountCents)}</small>}
+</strong><button className="delete-btn" onClick={e=>{e.stopPropagation();remove(r.id)}} aria-label="Delete"><Trash2 size={16}/></button></div>)}</div>}
     </section>
     {modal&&<div className="modal-backdrop" onClick={()=>setModal(false)}><section className="modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><h2>{t.add}</h2><button className="icon-btn" onClick={()=>setModal(false)}><X/></button></div>
       <div className="kind-switch"><button className={form.kind==="expense"?"selected":""} onClick={()=>setForm({...form,kind:"expense"})}>{t.expense}</button><button className={form.kind==="income"?"selected":""} onClick={()=>setForm({...form,kind:"income"})}>{t.income}</button></div>
-      <label>{t.amount}<input type="number" min="0.01" step="0.01" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})} placeholder="0.00"/></label>
+            <label>{t.amount}
+        <div className="amount-currency-row">
+          <input type="number" min="0.01" step="0.01" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})} placeholder="0.00"/>
+          <select aria-label="Currency" value={form.currency} onChange={e=>setForm({...form,currency:e.target.value})}>
+            {supportedCurrencies.map(currency=><option key={currency} value={currency}>{currency}</option>)}
+          </select>
+        </div>
+      </label>
+      {currencyPreview&&(
+        <div className="currency-preview">
+          {currencyPreview.loading ? (
+            <small>Converting to MYR...</small>
+          ) : currencyPreview.error ? (
+            <small className="error">{currencyPreview.error}</small>
+          ) : (
+            <>
+              <span>{currencyMoney(Number(form.amount),form.currency)}</span>
+              <strong>≈ {currencyMoney(currencyPreview.myrAmount,"MYR")}</strong>
+              {form.currency!=="MYR"&&<small>Exchange rate: 1 {form.currency} = {currencyPreview.rate.toFixed(6)} MYR</small>}
+            </>
+          )}
+        </div>
+      )}
       <div className="form-grid"><label>{t.category}<select value={form.category} onChange={e=>setForm({...form,category:e.target.value})}>{["Food","Transport","Shopping","Bills","Health","Education","Entertainment","Salary","Other"].map(c=><option key={c}>{c}</option>)}</select></label><label>{t.date}<input type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value})}/></label></div>
       <label>{t.merchant}<input value={form.merchant} onChange={e=>setForm({...form,merchant:e.target.value})}/></label><label>{t.note}<input value={form.note} onChange={e=>setForm({...form,note:e.target.value})}/></label>
       <div className="upload-row">
@@ -413,17 +601,60 @@ async function save(){
       </div>
       <input ref={cameraRef} hidden type="file" accept="image/*" capture="environment" onChange={e=>handleFile(e.target.files?.[0])}/>
       <input ref={fileRef} hidden type="file" accept="image/*,.pdf,.heic,application/pdf" onChange={e=>handleFile(e.target.files?.[0])}/>
-      {file&&<p className="file-name">{file.name} Â· {(file.size/1024/1024).toFixed(2)} MB</p>}
+      {file&&<p className="file-name">{file.name} · {(file.size/1024/1024).toFixed(2)} MB</p>}
       {busy&&<p className="muted"><LoaderCircle className="spin" size={16}/> {t.working}</p>}
       {ocrText&&<section className="ocr-summary">
         <h3>Receipt Scan Results</h3>
         <p><strong>Merchant:</strong> {form.merchant || "Not identified"}</p>
         <p><strong>Date:</strong> {form.date}</p>
         <p><strong>Amount:</strong> {form.currency} {form.amount || "Not identified"}</p>
+        {currencyPreview&&!currencyPreview.loading&&!currencyPreview.error&&<p><strong>MYR equivalent:</strong> {currencyMoney(currencyPreview.myrAmount,"MYR")}</p>}
       </section>}
       {error&&<p className="error">{error}</p>}
       <div className="modal-actions"><button className="secondary" onClick={()=>setModal(false)}>{t.cancel}</button><button className="primary" disabled={busy||!form.amount} onClick={save}>{t.save}</button></div>
     </section></div>}
-    <footer>POCKETLY <span>Â·</span> PRIVATE BY DESIGN</footer>
+    {selectedTransaction&&<div className="modal-backdrop" onClick={()=>setSelectedTransaction(null)}>
+      <section className="modal transaction-detail-modal" onClick={e=>e.stopPropagation()}>
+        <div className="modal-head">
+          <h2>Transaction Details</h2>
+          <button className="icon-btn" onClick={()=>setSelectedTransaction(null)}><X/></button>
+        </div>
+        <div className="transaction-detail-amount">
+          <small>{selectedTransaction.kind==="income"?"Income":"Expense"}</small>
+          <strong className={selectedTransaction.kind}>
+            {selectedTransaction.kind==="income"?"+":"-"}
+            {currencyMoney((selectedTransaction.amountCents||0)/100,selectedTransaction.currency||"MYR")}
+          {(selectedTransaction.currency||"MYR")!=="MYR"&&selectedTransaction.myrAmountCents!=null&&<small className="currency-subline">≈ {money(selectedTransaction.myrAmountCents)} MYR</small>}
+          </strong>
+        </div>
+        <div className="transaction-detail-grid">
+          <div><small>Merchant</small><b>{selectedTransaction.merchant||"Unknown merchant"}</b></div>
+          <div><small>Category</small><b>{selectedTransaction.category||"Uncategorized"}</b></div>
+          <div><small>Date</small><b>{selectedTransaction.date?.includes("-")?selectedTransaction.date.split("-").reverse().join("/"):selectedTransaction.date||"-"}</b></div>
+          <div><small>Currency</small><b>{selectedTransaction.currency||"MYR"}</b></div>
+          <div className="detail-note"><small>Note</small><p>{selectedTransaction.note||"No notes added."}</p></div>
+        </div>
+        {selectedTransaction.attachmentId&&<button className="secondary detail-receipt-btn" onClick={async()=>{
+          const receipt=receipts.find(item=>item.id===selectedTransaction.attachmentId);
+          if(receipt){setSelectedTransaction(null);await previewReceipt(receipt);}
+          else{setError("Receipt not found in Receipt Vault.");}
+        }}><ReceiptText size={17}/> View attached receipt</button>}
+        <div className="modal-actions">
+          <button className="secondary" onClick={()=>setSelectedTransaction(null)}>Close</button>
+        </div>
+      </section>
+    </div>}
+    {receiptPreview&&<div className="modal-backdrop" onClick={closeReceiptPreview}>
+      <section className="modal receipt-preview-modal" onClick={e=>e.stopPropagation()}>
+        <div className="modal-head"><h2>{receiptPreview.name}</h2><button className="icon-btn" onClick={closeReceiptPreview}><X/></button></div>
+        {receiptPreview.mimeType==="application/pdf" ? (
+          <iframe className="receipt-pdf-preview" src={receiptPreview.url} title="Receipt preview"/>
+        ) : (
+          <img className="receipt-image-preview" src={receiptPreview.url} alt={receiptPreview.name}/>
+        )}
+        <div className="modal-actions"><button className="secondary" onClick={closeReceiptPreview}>Close</button></div>
+      </section>
+    </div>}
+    <footer>POCKETLY <span>·</span> PRIVATE BY DESIGN</footer>
   </main>;
 }

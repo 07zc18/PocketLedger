@@ -57,7 +57,34 @@ try {
   for (const sql of statements) {
     await db.execute(sql);
   }
-  console.log("All tables and indexes created successfully.");
+
+  const columns = await db.execute("PRAGMA table_info(transactions)");
+  const existingColumns = new Set(columns.rows.map(column => column.name));
+
+  if (!existingColumns.has("myr_amount_cents")) {
+    await db.execute(
+      "ALTER TABLE transactions ADD COLUMN myr_amount_cents INTEGER"
+    );
+    console.log("Added myr_amount_cents.");
+  }
+
+  if (!existingColumns.has("exchange_rate")) {
+    await db.execute(
+      "ALTER TABLE transactions ADD COLUMN exchange_rate REAL"
+    );
+    console.log("Added exchange_rate.");
+  }
+
+  await db.execute({
+    sql: `UPDATE transactions
+          SET myr_amount_cents = amount_cents,
+              exchange_rate = 1
+          WHERE currency = 'MYR'
+            AND myr_amount_cents IS NULL`,
+    args: []
+  });
+
+  console.log("Database setup and currency migration completed.");
 } finally {
   await db.close();
 }
