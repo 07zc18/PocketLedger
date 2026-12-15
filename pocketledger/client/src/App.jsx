@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { House, List, ChartNoAxesCombined, Settings, Camera, Upload, Plus, Wallet, TrendingUp, TrendingDown, ReceiptText, LogOut, Trash2, LoaderCircle, X, Eye, EyeOff } from "lucide-react";
+import { House, List, ChartNoAxesCombined, Settings, Camera, Upload, Plus, Wallet, TrendingUp, TrendingDown, ReceiptText, LogOut, UserRound, Trash2, LoaderCircle, X, Eye, EyeOff } from "lucide-react";
 import { createWorker } from "tesseract.js";
 
 const API = "";
@@ -52,7 +52,6 @@ export default function App(){
   const [rows,setRows]=useState([]), [modal,setModal]=useState(false), [busy,setBusy]=useState(false);
   const [selectedTransaction,setSelectedTransaction]=useState(null);
   const [receipts,setReceipts]=useState([]);
-  const [showReceiptVault,setShowReceiptVault]=useState(false);
   const [receiptPreview,setReceiptPreview]=useState(null);
   const [receiptBusy,setReceiptBusy]=useState(false);
   const [form,setForm]=useState({kind:"expense",amount:"",currency:"MYR",category:"Food",merchant:"",note:"",date:today(),attachmentId:""});
@@ -580,7 +579,7 @@ async function save(){
     {activeTab === "home" && <>
     <section className="welcome"><div><p className="eyebrow">{t.overview}</p><h1>{`Welcome back, ${user.displayName}`}</h1><p className="muted">{new Date().toLocaleDateString("en-MY",{weekday:"long",year:"numeric",month:"long",day:"numeric"})}</p></div></section>
     <section className="summary-grid">
-      <article className="summary-card balance"><span>Monthly Expenses</span><strong>{money(monthlyExpenses)}</strong><small>MYR · This month</small></article>
+      <article className="summary-card balance"><span>Monthly Expenses</span><strong>{money(monthlyExpenses)}</strong><small>MYR Â· This month</small></article>
       <article className="summary-card"><span><TrendingUp size={16}/> {t.income}</span><strong>{money(totals.income)}</strong></article>
       <article className="summary-card"><span><TrendingDown size={16}/> {t.expenses}</span><strong>{money(totals.expense)}</strong></article>
     </section>
@@ -603,7 +602,7 @@ async function save(){
           <div className="trend-chart" role="img" aria-label="Monthly expense totals for the last six months">
             {analytics.months.map(month=>(
               <div className="trend-column" key={month.key}>
-                <span className="trend-value">{month.total>0?`RM ${new Intl.NumberFormat("en-MY",{notation:"compact",maximumFractionDigits:1}).format(month.total/100)}`:"—"}</span>
+                <span className="trend-value">{month.total>0?`RM ${new Intl.NumberFormat("en-MY",{notation:"compact",maximumFractionDigits:1}).format(month.total/100)}`:"â€”"}</span>
                 <div className="trend-track">
                   <div className="trend-bar" style={{height:`${month.total>0?Math.max(5,(month.total/analytics.maxMonth)*100):0}%`}}/>
                 </div>
@@ -614,7 +613,7 @@ async function save(){
           <div className="trend-comparison">
             <span>Compared with last month</span>
             {analytics.change===null ? (
-              <strong>{analytics.previousMonth===0?"No previous-month baseline":"—"}</strong>
+              <strong>{analytics.previousMonth===0?"No previous-month baseline":"â€”"}</strong>
             ) : (
               <strong className={analytics.change>0?"trend-up":analytics.change<0?"trend-down":""}>
                 {analytics.change>0?"+":""}{analytics.change.toFixed(1)}%
@@ -658,15 +657,23 @@ async function save(){
     </section>}
     {activeTab === "home" && <section className="action-grid">
       <button className="action-card gold" onClick={openModal}><Plus/><b>{t.add}</b><small>Manual entry</small></button>
-      <button className="action-card" onClick={()=>{setActiveTab("receipts");setShowReceiptVault(true)}}><ReceiptText/><b>Receipt Vault</b><small>{receipts.length} receipts saved</small></button>
+      <button className="action-card" onClick={()=>setActiveTab("receipts")}><ReceiptText/><b>Receipt Vault</b><small>{receipts.length} receipts saved</small></button>
     </section>}
-    {showReceiptVault&&<div className="modal-backdrop receipt-vault-backdrop" onClick={()=>{setShowReceiptVault(false);setActiveTab("home")}}><section className="modal receipt-vault-modal" onClick={e=>e.stopPropagation()}>
+    {activeTab === "receipts" && <section className="receipt-vault receipt-vault-page">
       <div className="modal-head">
-        <div><p className="eyebrow">YOUR DOCUMENTS</p><h2>Receipt Vault</h2></div>
-        <span className="count">{receipts.length} receipts</span><button className="icon-btn" onClick={()=>{setShowReceiptVault(false);setActiveTab("home")}} aria-label="Close"><X/></button>
+        <div>
+          <p className="eyebrow">YOUR DOCUMENTS</p>
+          <h2>Receipt Vault</h2>
+          <small className="muted">Your saved receipts, all in one place.</small>
+        </div>
+        <span className="count">{receipts.length} receipts</span>
       </div>
       {!receipts.length ? (
-        <div className="vault-empty"><ReceiptText size={30}/><p>No receipts uploaded yet</p><small>Receipts you upload will be saved here.</small></div>
+        <div className="vault-empty">
+          <ReceiptText size={30}/>
+          <p>No receipts uploaded yet</p>
+          <small>Receipts you upload will be saved here.</small>
+        </div>
       ) : (
         <div className="vault-list">
           {receipts.map(receipt=>(
@@ -696,11 +703,11 @@ async function save(){
           ))}
         </div>
       )}
-    </section></div>}
+    </section>}
     {activeTab === "transactions" && <section className="transactions"><div className="modal-head"><div><p className="eyebrow">ACTIVITY</p><h2>{t.recent}</h2></div><span className="count">{rows.length} records</span></div>
       {!rows.length?<div className="empty"><ReceiptText size={32}/><p>{t.noRows}</p></div>:<div className="table-wrap">{rows.map(r=><div className="transaction-row" key={r.id} role="button" tabIndex={0} onClick={()=>setSelectedTransaction(r)} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();setSelectedTransaction(r)}}}><div className={`tx-icon ${r.kind}`}>{r.kind==="income"?<TrendingUp/>:<TrendingDown/>}</div><div className="tx-info"><b>{r.merchant||r.category}</b><small>{r.category} {"\u00b7"} {r.date?.includes("-") ? r.date.split("-").reverse().join("/") : r.date}</small></div><strong className={r.kind}>
   {r.kind==="income"?"+":"\u2212"}{currencyMoney((r.amountCents||0)/100,r.currency||"MYR")}
-  {(r.currency||"MYR")!=="MYR"&&r.myrAmountCents!=null&&<small className="currency-subline">≈ {money(r.myrAmountCents)}</small>}
+  {(r.currency||"MYR")!=="MYR"&&r.myrAmountCents!=null&&<small className="currency-subline">â‰ˆ {money(r.myrAmountCents)}</small>}
 </strong><button className="delete-btn" onClick={e=>{e.stopPropagation();remove(r.id)}} aria-label="Delete"><Trash2 size={16}/></button></div>)}</div>}
     </section>}
     {activeTab === "settings" && <section className="settings-section">
@@ -727,17 +734,37 @@ async function save(){
           <option value="tech">Tech</option>
         </select>
       </div>
+
+    </section>}
+    {activeTab === "profile" && <section className="settings-section">
+      <div className="settings-heading">
+        <p className="eyebrow">YOUR ACCOUNT</p>
+        <h2>Profile</h2>
+        <p className="muted">Your Pocketly account information.</p>
+      </div>
+      <div className="settings-card">
+        <div>
+          <b>Name</b>
+          <small>{user.displayName}</small>
+        </div>
+      </div>
+      <div className="settings-card">
+        <div>
+          <b>Email address</b>
+          <small>{user.email}</small>
+        </div>
+      </div>
       <div className="settings-card">
         <div>
           <b>Account</b>
-          <small>{user.email}</small>
+          <small>Manage your Pocketly session.</small>
         </div>
         <button className="secondary" type="button" onClick={signOut}>
           <LogOut size={16}/> Sign out
         </button>
       </div>
     </section>}
-    {modal&&<div className="modal-backdrop" onClick={()=>setModal(false)}><section className="modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><h2>{t.add}</h2><button className="icon-btn" onClick={()=>setModal(false)}><X/></button></div>
+        {modal&&<div className="modal-backdrop" onClick={()=>setModal(false)}><section className="modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><h2>{t.add}</h2><button className="icon-btn" onClick={()=>setModal(false)}><X/></button></div>
       <div className="kind-switch"><button className={form.kind==="expense"?"selected":""} onClick={()=>setForm({...form,kind:"expense"})}>{t.expense}</button><button className={form.kind==="income"?"selected":""} onClick={()=>setForm({...form,kind:"income"})}>{t.income}</button></div>
             <label>{t.amount}
         <div className="amount-currency-row">
@@ -756,7 +783,7 @@ async function save(){
           ) : (
             <>
               <span>{currencyMoney(Number(form.amount),form.currency)}</span>
-              <strong>≈ {currencyMoney(currencyPreview.myrAmount,"MYR")}</strong>
+              <strong>â‰ˆ {currencyMoney(currencyPreview.myrAmount,"MYR")}</strong>
               {form.currency!=="MYR"&&<small>Exchange rate: 1 {form.currency} = {currencyPreview.rate.toFixed(6)} MYR</small>}
             </>
           )}
@@ -774,7 +801,7 @@ async function save(){
       </div>
       <input ref={cameraRef} hidden type="file" accept="image/*" capture="environment" onChange={e=>handleFile(e.target.files?.[0])}/>
       <input ref={fileRef} hidden type="file" accept="image/*,.pdf,.heic,application/pdf" onChange={e=>handleFile(e.target.files?.[0])}/>
-      {file&&<p className="file-name">{file.name} · {(file.size/1024/1024).toFixed(2)} MB</p>}
+      {file&&<p className="file-name">{file.name} Â· {(file.size/1024/1024).toFixed(2)} MB</p>}
       {busy&&<p className="muted"><LoaderCircle className="spin" size={16}/> {t.working}</p>}
       {ocrText&&<section className="ocr-summary">
         <h3>Receipt Scan Results</h3>
@@ -797,7 +824,7 @@ async function save(){
           <strong className={selectedTransaction.kind}>
             {selectedTransaction.kind==="income"?"+":"-"}
             {currencyMoney((selectedTransaction.amountCents||0)/100,selectedTransaction.currency||"MYR")}
-          {(selectedTransaction.currency||"MYR")!=="MYR"&&selectedTransaction.myrAmountCents!=null&&<small className="currency-subline">≈ {money(selectedTransaction.myrAmountCents)} MYR</small>}
+          {(selectedTransaction.currency||"MYR")!=="MYR"&&selectedTransaction.myrAmountCents!=null&&<small className="currency-subline">â‰ˆ {money(selectedTransaction.myrAmountCents)} MYR</small>}
           </strong>
         </div>
         <div className="transaction-detail-grid">
@@ -832,36 +859,40 @@ async function save(){
     <nav className="bottom-nav" aria-label="Main navigation">
       <button type="button" className={activeTab==="home"?"active":""}
         aria-current={activeTab==="home"?"page":undefined}
-        onClick={()=>{setActiveTab("home");setShowReceiptVault(false)}}>
+        onClick={()=>setActiveTab("home")}>
         <House size={19}/><span>Home</span>
       </button>
       <button type="button" className={activeTab==="transactions"?"active":""}
         aria-current={activeTab==="transactions"?"page":undefined}
-        onClick={()=>{setActiveTab("transactions");setShowReceiptVault(false)}}>
+        onClick={()=>setActiveTab("transactions")}>
         <List size={19}/><span>Transactions</span>
       </button>
       <button type="button" className={activeTab==="analytics"?"active":""}
         aria-current={activeTab==="analytics"?"page":undefined}
-        onClick={()=>{setActiveTab("analytics");setShowReceiptVault(false)}}>
+        onClick={()=>setActiveTab("analytics")}>
         <ChartNoAxesCombined size={19}/><span>Analytics</span>
       </button>
       <button type="button" className="nav-add"
-        onClick={()=>{setActiveTab("home");setShowReceiptVault(false);openModal()}}>
+        onClick={()=>{setActiveTab("home");openModal()}}>
         <span className="nav-add-icon"><Plus size={23}/></span>
         <span>Add Expense</span>
       </button>
       <button type="button" className={activeTab==="receipts"?"active":""}
         aria-current={activeTab==="receipts"?"page":undefined}
-        onClick={()=>{setActiveTab("receipts");setShowReceiptVault(true)}}>
+        onClick={()=>setActiveTab("receipts")}>
         <ReceiptText size={19}/><span>Receipts</span>
       </button>
       <button type="button" className={activeTab==="settings"?"active":""}
         aria-current={activeTab==="settings"?"page":undefined}
-        onClick={()=>{setActiveTab("settings");setShowReceiptVault(false)}}>
+        onClick={()=>setActiveTab("settings")}>
         <Settings size={19}/><span>Settings</span>
       </button>
-      <span className="nav-spacer" aria-hidden="true"></span>
+      <button type="button" className={activeTab==="profile"?"active":""}
+        aria-current={activeTab==="profile"?"page":undefined}
+        onClick={()=>setActiveTab("profile")}>
+        <UserRound size={19}/><span>Profile</span>
+      </button>
     </nav>
-    <footer>POCKETLY <span>·</span> PRIVATE BY DESIGN</footer>
+    <footer>POCKETLY <span>Â·</span> PRIVATE BY DESIGN</footer>
   </main>;
 }

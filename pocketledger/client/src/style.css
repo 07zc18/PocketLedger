@@ -1030,3 +1030,19 @@ body {
     height: 31px;
   }
 }
+
+
+/* Pocketly: Receipt Vault as a normal scrollable page */
+.receipt-vault-page {
+  width: 100%;
+  max-width: 100%;
+  max-height: none;
+  overflow: visible;
+}
+
+.receipt-vault-page .vault-list {
+  max-height: none;
+  height: auto;
+  overflow: visible;
+  overscroll-behavior: auto;
+}
