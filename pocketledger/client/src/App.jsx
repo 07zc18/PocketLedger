@@ -660,7 +660,7 @@ async function save(){
       <button className="action-card gold" onClick={openModal}><Plus/><b>{t.add}</b><small>Manual entry</small></button>
       <button className="action-card" onClick={()=>{setActiveTab("receipts");setShowReceiptVault(true)}}><ReceiptText/><b>Receipt Vault</b><small>{receipts.length} receipts saved</small></button>
     </section>}
-    {showReceiptVault&&<div className="modal-backdrop" onClick={()=>{setShowReceiptVault(false);setActiveTab("home")}}><section className="modal receipt-vault-modal" onClick={e=>e.stopPropagation()}>
+    {showReceiptVault&&<div className="modal-backdrop receipt-vault-backdrop" onClick={()=>{setShowReceiptVault(false);setActiveTab("home")}}><section className="modal receipt-vault-modal" onClick={e=>e.stopPropagation()}>
       <div className="modal-head">
         <div><p className="eyebrow">YOUR DOCUMENTS</p><h2>Receipt Vault</h2></div>
         <span className="count">{receipts.length} receipts</span><button className="icon-btn" onClick={()=>{setShowReceiptVault(false);setActiveTab("home")}} aria-label="Close"><X/></button>
@@ -840,15 +840,15 @@ async function save(){
         onClick={()=>{setActiveTab("transactions");setShowReceiptVault(false)}}>
         <List size={19}/><span>Transactions</span>
       </button>
-      <button type="button" className="nav-add"
-        onClick={()=>{setActiveTab("home");setShowReceiptVault(false);openModal()}}>
-        <span className="nav-add-icon"><Plus size={23}/></span>
-        <span>Add Expense</span>
-      </button>
       <button type="button" className={activeTab==="analytics"?"active":""}
         aria-current={activeTab==="analytics"?"page":undefined}
         onClick={()=>{setActiveTab("analytics");setShowReceiptVault(false)}}>
         <ChartNoAxesCombined size={19}/><span>Analytics</span>
+      </button>
+      <button type="button" className="nav-add"
+        onClick={()=>{setActiveTab("home");setShowReceiptVault(false);openModal()}}>
+        <span className="nav-add-icon"><Plus size={23}/></span>
+        <span>Add Expense</span>
       </button>
       <button type="button" className={activeTab==="receipts"?"active":""}
         aria-current={activeTab==="receipts"?"page":undefined}
@@ -860,6 +860,7 @@ async function save(){
         onClick={()=>{setActiveTab("settings");setShowReceiptVault(false)}}>
         <Settings size={19}/><span>Settings</span>
       </button>
+      <span className="nav-spacer" aria-hidden="true"></span>
     </nav>
     <footer>POCKETLY <span>·</span> PRIVATE BY DESIGN</footer>
   </main>;
