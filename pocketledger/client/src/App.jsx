@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Upload, Plus, Wallet, TrendingUp, TrendingDown, ReceiptText, LogOut, Trash2, LoaderCircle, X, Eye, EyeOff } from "lucide-react";
+import { House, List, ChartNoAxesCombined, Settings, Camera, Upload, Plus, Wallet, TrendingUp, TrendingDown, ReceiptText, LogOut, Trash2, LoaderCircle, X, Eye, EyeOff } from "lucide-react";
 import { createWorker } from "tesseract.js";
 
 const API = "";
@@ -30,6 +30,7 @@ async function api(url, options={}) {
 export default function App(){
 
   const [theme,setTheme]=useState("black");
+  const [activeTab,setActiveTab]=useState("home");
 
   const [user,setUser]=useState(null);
   const [resetToken,setResetToken]=useState(
@@ -576,13 +577,15 @@ async function save(){
 
   return <main className="app-shell">
     <header className="topbar"><div className="brand"><img className="brand-logo dashboard-brand-logo" src="/icon.svg" alt="Pocketly" /><b>Pocket<span>ly</span></b></div><div className="top-actions"><button className="icon-btn" onClick={signOut} aria-label="Sign out"><LogOut/></button></div></header>
+    {activeTab === "home" && <>
     <section className="welcome"><div><p className="eyebrow">{t.overview}</p><h1>{`Welcome back, ${user.displayName}`}</h1><p className="muted">{new Date().toLocaleDateString("en-MY",{weekday:"long",year:"numeric",month:"long",day:"numeric"})}</p></div></section>
     <section className="summary-grid">
       <article className="summary-card balance"><span>Monthly Expenses</span><strong>{money(monthlyExpenses)}</strong><small>MYR · This month</small></article>
       <article className="summary-card"><span><TrendingUp size={16}/> {t.income}</span><strong>{money(totals.income)}</strong></article>
       <article className="summary-card"><span><TrendingDown size={16}/> {t.expenses}</span><strong>{money(totals.expense)}</strong></article>
     </section>
-    <section className="analytics-section">
+    </>}
+    {activeTab === "analytics" && <section className="analytics-section">
       <div className="analytics-heading">
         <div>
           <p className="eyebrow">SPENDING OVERVIEW</p>
@@ -652,15 +655,15 @@ async function save(){
           {analytics.unconvertedCount} foreign-currency expense {analytics.unconvertedCount===1?"record is":"records are"} missing a MYR conversion and {analytics.unconvertedCount===1?"is":"are"} excluded from these totals.
         </p>
       )}
-    </section>
-    <section className="action-grid">
+    </section>}
+    {activeTab === "home" && <section className="action-grid">
       <button className="action-card gold" onClick={openModal}><Plus/><b>{t.add}</b><small>Manual entry</small></button>
-      <button className="action-card" onClick={()=>setShowReceiptVault(true)}><ReceiptText/><b>Receipt Vault</b><small>{receipts.length} receipts saved</small></button>
-    </section>
-    {showReceiptVault&&<div className="modal-backdrop" onClick={()=>setShowReceiptVault(false)}><section className="modal receipt-vault-modal" onClick={e=>e.stopPropagation()}>
+      <button className="action-card" onClick={()=>{setActiveTab("receipts");setShowReceiptVault(true)}}><ReceiptText/><b>Receipt Vault</b><small>{receipts.length} receipts saved</small></button>
+    </section>}
+    {showReceiptVault&&<div className="modal-backdrop" onClick={()=>{setShowReceiptVault(false);setActiveTab("home")}}><section className="modal receipt-vault-modal" onClick={e=>e.stopPropagation()}>
       <div className="modal-head">
         <div><p className="eyebrow">YOUR DOCUMENTS</p><h2>Receipt Vault</h2></div>
-        <span className="count">{receipts.length} receipts</span><button className="icon-btn" onClick={()=>setShowReceiptVault(false)} aria-label="Close"><X/></button>
+        <span className="count">{receipts.length} receipts</span><button className="icon-btn" onClick={()=>{setShowReceiptVault(false);setActiveTab("home")}} aria-label="Close"><X/></button>
       </div>
       {!receipts.length ? (
         <div className="vault-empty"><ReceiptText size={30}/><p>No receipts uploaded yet</p><small>Receipts you upload will be saved here.</small></div>
@@ -694,12 +697,46 @@ async function save(){
         </div>
       )}
     </section></div>}
-    <section className="transactions"><div className="modal-head"><div><p className="eyebrow">ACTIVITY</p><h2>{t.recent}</h2></div><span className="count">{rows.length} records</span></div>
+    {activeTab === "transactions" && <section className="transactions"><div className="modal-head"><div><p className="eyebrow">ACTIVITY</p><h2>{t.recent}</h2></div><span className="count">{rows.length} records</span></div>
       {!rows.length?<div className="empty"><ReceiptText size={32}/><p>{t.noRows}</p></div>:<div className="table-wrap">{rows.map(r=><div className="transaction-row" key={r.id} role="button" tabIndex={0} onClick={()=>setSelectedTransaction(r)} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();setSelectedTransaction(r)}}}><div className={`tx-icon ${r.kind}`}>{r.kind==="income"?<TrendingUp/>:<TrendingDown/>}</div><div className="tx-info"><b>{r.merchant||r.category}</b><small>{r.category} {"\u00b7"} {r.date?.includes("-") ? r.date.split("-").reverse().join("/") : r.date}</small></div><strong className={r.kind}>
   {r.kind==="income"?"+":"\u2212"}{currencyMoney((r.amountCents||0)/100,r.currency||"MYR")}
   {(r.currency||"MYR")!=="MYR"&&r.myrAmountCents!=null&&<small className="currency-subline">≈ {money(r.myrAmountCents)}</small>}
 </strong><button className="delete-btn" onClick={e=>{e.stopPropagation();remove(r.id)}} aria-label="Delete"><Trash2 size={16}/></button></div>)}</div>}
-    </section>
+    </section>}
+    {activeTab === "settings" && <section className="settings-section">
+      <div className="settings-heading">
+        <p className="eyebrow">PREFERENCES</p>
+        <h2>Settings</h2>
+        <p className="muted">Personalise your Pocketly experience.</p>
+      </div>
+      <div className="settings-card">
+        <div>
+          <b>Appearance</b>
+          <small>Choose your preferred theme.</small>
+        </div>
+        <select
+          className="theme-select"
+          aria-label="Choose theme"
+          value={theme}
+          onChange={e=>changeTheme(e.target.value)}
+        >
+          <option value="black">Black &amp; Gold</option>
+          <option value="purple">Purple Glass</option>
+          <option value="white">White</option>
+          <option value="warm">Warm</option>
+          <option value="tech">Tech</option>
+        </select>
+      </div>
+      <div className="settings-card">
+        <div>
+          <b>Account</b>
+          <small>{user.email}</small>
+        </div>
+        <button className="secondary" type="button" onClick={signOut}>
+          <LogOut size={16}/> Sign out
+        </button>
+      </div>
+    </section>}
     {modal&&<div className="modal-backdrop" onClick={()=>setModal(false)}><section className="modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><h2>{t.add}</h2><button className="icon-btn" onClick={()=>setModal(false)}><X/></button></div>
       <div className="kind-switch"><button className={form.kind==="expense"?"selected":""} onClick={()=>setForm({...form,kind:"expense"})}>{t.expense}</button><button className={form.kind==="income"?"selected":""} onClick={()=>setForm({...form,kind:"income"})}>{t.income}</button></div>
             <label>{t.amount}
@@ -791,6 +828,39 @@ async function save(){
         <div className="modal-actions"><button className="secondary" onClick={closeReceiptPreview}>Close</button></div>
       </section>
     </div>}
+    
+    <nav className="bottom-nav" aria-label="Main navigation">
+      <button type="button" className={activeTab==="home"?"active":""}
+        aria-current={activeTab==="home"?"page":undefined}
+        onClick={()=>{setActiveTab("home");setShowReceiptVault(false)}}>
+        <House size={19}/><span>Home</span>
+      </button>
+      <button type="button" className={activeTab==="transactions"?"active":""}
+        aria-current={activeTab==="transactions"?"page":undefined}
+        onClick={()=>{setActiveTab("transactions");setShowReceiptVault(false)}}>
+        <List size={19}/><span>Transactions</span>
+      </button>
+      <button type="button" className="nav-add"
+        onClick={()=>{setActiveTab("home");setShowReceiptVault(false);openModal()}}>
+        <span className="nav-add-icon"><Plus size={23}/></span>
+        <span>Add Expense</span>
+      </button>
+      <button type="button" className={activeTab==="analytics"?"active":""}
+        aria-current={activeTab==="analytics"?"page":undefined}
+        onClick={()=>{setActiveTab("analytics");setShowReceiptVault(false)}}>
+        <ChartNoAxesCombined size={19}/><span>Analytics</span>
+      </button>
+      <button type="button" className={activeTab==="receipts"?"active":""}
+        aria-current={activeTab==="receipts"?"page":undefined}
+        onClick={()=>{setActiveTab("receipts");setShowReceiptVault(true)}}>
+        <ReceiptText size={19}/><span>Receipts</span>
+      </button>
+      <button type="button" className={activeTab==="settings"?"active":""}
+        aria-current={activeTab==="settings"?"page":undefined}
+        onClick={()=>{setActiveTab("settings");setShowReceiptVault(false)}}>
+        <Settings size={19}/><span>Settings</span>
+      </button>
+    </nav>
     <footer>POCKETLY <span>·</span> PRIVATE BY DESIGN</footer>
   </main>;
 }
