@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { House, List, ChartNoAxesCombined, Settings, Camera, Upload, Plus, Wallet, TrendingUp, TrendingDown, ReceiptText, LogOut, UserRound, Trash2, LoaderCircle, X, Eye, EyeOff } from "lucide-react";
-import { createWorker } from "tesseract.js";
 
 const API = "";
 const t = {
@@ -11,7 +10,7 @@ const t = {
   note:"Note", save:"Save transaction", cancel:"Cancel",
   expense:"Expense", login:"Sign in", register:"Create account",
   email:"Email", password:"Password", name:"Name", logout:"Sign out",
-  noRows:"No transactions yet", working:"Reading receipt...",
+  noRows:"No transactions yet", working:"Saving transaction...",
   confirm:"Confirm", theme:"Theme", themes:"Themes",
   purple:"Purple", black:"Black", white:"White", warm:"Warm", tech:"Tech"
 };
@@ -66,7 +65,7 @@ export default function App(){
   const [form,setForm]=useState({kind:"expense",amount:"",currency:"MYR",category:"Food & Dining",merchant:"",note:"",date:today(),attachmentId:""});
   const [currencyPreview,setCurrencyPreview]=useState(null);
 
-  const [file,setFile]=useState(null), [ocrText,setOcrText]=useState(""), [error,setError]=useState("");
+  const [file,setFile]=useState(null), [error,setError]=useState("");
   const cameraRef=useRef(null), fileRef=useRef(null);
 
   async function refresh(){ const d=await api("/api/transactions"); setRows(d.transactions); }
@@ -76,14 +75,58 @@ export default function App(){
   }
   async function previewReceipt(receipt){
     setReceiptBusy(true);
+    setError("");
     try{
-      const response=await fetch(`${API}/api/attachments/${encodeURIComponent(receipt.id)}`,{credentials:"include"});
-      if(!response.ok) throw new Error("Unable to open receipt.");
+      const response=await fetch(`${API}/api/attachments/${encodeURIComponent(receipt.id)}`,{
+        credentials:"include",
+        cache:"no-store"
+      });
+
+      if(!response.ok){
+        let message="Unable to open receipt.";
+        try{
+          const data=await response.json();
+          if(data.error) message=data.error;
+        }catch{}
+        throw new Error(message);
+      }
+
       const blob=await response.blob();
+      const headerType=(response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      const blobType=(blob.type || "").split(";")[0].trim().toLowerCase();
+      const extension=(receipt.name || "").split(".").pop().toLowerCase();
+
+      const extensionTypes={
+        pdf:"application/pdf",
+        jpg:"image/jpeg",
+        jpeg:"image/jpeg",
+        png:"image/png",
+        webp:"image/webp",
+        heic:"image/heic"
+      };
+
+      const mimeType=
+        (headerType && headerType!=="application/octet-stream" ? headerType : "") ||
+        (blobType && blobType!=="application/octet-stream" ? blobType : "") ||
+        extensionTypes[extension] ||
+        receipt.mimeType ||
+        "";
+
+      if(!blob.size) throw new Error("This receipt file is empty.");
+
       const url=URL.createObjectURL(blob);
-      setReceiptPreview({url,id:receipt.id,name:receipt.name,mimeType:receipt.mimeType});
+
+      setReceiptPreview(current=>{
+        if(current?.url) URL.revokeObjectURL(current.url);
+        return {
+          url,
+          id:receipt.id,
+          name:receipt.name || "Receipt",
+          mimeType
+        };
+      });
     }catch(e){
-      setError(e.message);
+      setError(e.message || "Unable to open receipt.");
     }finally{
       setReceiptBusy(false);
     }
@@ -311,190 +354,17 @@ export default function App(){
     }
   }
   async function signOut(){await api("/api/auth/logout",{method:"POST"});setUser(null);setRows([]);setReceipts([]);closeReceiptPreview()}
-  function openModal(){setForm({kind:"expense",amount:"",currency:"MYR",category:"Food & Dining",merchant:"",note:"",date:today(),attachmentId:""});setFile(null);setOcrText("");
+  function openModal(){setForm({kind:"expense",amount:"",currency:"MYR",category:"Food & Dining",merchant:"",note:"",date:today(),attachmentId:""});setFile(null);
     setModal(true)}
-
-function makeOcrVariants(file) {
-  return new Promise(async (resolve, reject) => {
-    let bitmap;
-    try {
-      if (typeof createImageBitmap === "function") {
-        bitmap = await createImageBitmap(file);
-      } else {
-        bitmap = await new Promise((resolveBitmap, rejectBitmap) => {
-          const image = new Image();
-          const objectUrl = URL.createObjectURL(file);
-          image.onload = () => {
-            URL.revokeObjectURL(objectUrl);
-            resolveBitmap(image);
-          };
-          image.onerror = () => {
-            URL.revokeObjectURL(objectUrl);
-            rejectBitmap(new Error("Unable to load this receipt image."));
-          };
-          image.src = objectUrl;
-        });
-      }
-    } catch (error) {
-      reject(error);
-      return;
-    }
-
-    const scale = Math.min(2.2, Math.max(1, 2200 / Math.max(bitmap.width || bitmap.naturalWidth, bitmap.height || bitmap.naturalHeight)));
-    const width = Math.round(bitmap.width * scale);
-    const height = Math.round(bitmap.height * scale);
-    const variants = [];
-
-    for (const angle of [0, -1.5, 1.5]) {
-      const canvas = document.createElement("canvas");
-      const radians = angle * Math.PI / 180;
-      const rotatedWidth = Math.ceil(Math.abs(width * Math.cos(radians)) + Math.abs(height * Math.sin(radians)));
-      const rotatedHeight = Math.ceil(Math.abs(width * Math.sin(radians)) + Math.abs(height * Math.cos(radians)));
-      canvas.width = rotatedWidth;
-      canvas.height = rotatedHeight;
-      const context = canvas.getContext("2d", {willReadFrequently:true});
-      if (!context) {
-        bitmap.close?.();
-        reject(new Error("Image processing is unavailable."));
-        return;
-      }
-      context.fillStyle = "#fff";
-      context.fillRect(0, 0, rotatedWidth, rotatedHeight);
-      context.translate(rotatedWidth / 2, rotatedHeight / 2);
-      context.rotate(radians);
-      context.drawImage(bitmap, -width / 2, -height / 2, width, height);
-      context.setTransform(1, 0, 0, 1, 0, 0);
-
-      const image = context.getImageData(0, 0, canvas.width, canvas.height);
-      const pixels = image.data;
-      for (let i = 0; i < pixels.length; i += 4) {
-        const gray = pixels[i] * 0.299 + pixels[i + 1] * 0.587 + pixels[i + 2] * 0.114;
-        // Lift shadows and increase local contrast without hard-thresholding faint print.
-        const enhanced = Math.max(0, Math.min(255, (gray - 118) * 1.42 + 142));
-        pixels[i] = pixels[i + 1] = pixels[i + 2] = enhanced;
-      }
-      context.putImageData(image, 0, 0);
-      const blob = await new Promise(done => canvas.toBlob(done, "image/png"));
-      if (blob) variants.push(blob);
-    }
-    bitmap.close?.();
-    resolve(variants);
-  });
-}
 
 async function handleFile(f) {
   if (!f) return;
-
   setFile(f);
-  setBusy(true);
   setError("");
-  setOcrText("");
-
-  if (!["image/jpeg", "image/png", "image/webp"].includes(f.type)) {
-    setError("For automatic receipt scanning, please use JPG, PNG or WebP. PDF and HEIC files can still be uploaded as attachments.");
-    setBusy(false);
-    return;
-  }
-
-  let worker;
-
-  try {
-    const variants = await makeOcrVariants(f);
-    if (!variants.length) throw new Error("Could not prepare this image for scanning.");
-
-    worker = await createWorker("eng+chi_sim", undefined, {
-      workerPath: "/tesseract/worker.min.js",
-      corePath: "/tesseract/",
-      langPath: "/tesseract/lang/",
-      logger: message => console.log("[Tesseract]", message.status, message.progress)
-    });
-    await worker.setParameters({
-      tessedit_pageseg_mode: "6",
-      preserve_interword_spaces: "1"
-    });
-
-    let bestText = "";
-    let bestScore = -1;
-    for (const variant of variants) {
-      const result = await worker.recognize(variant);
-      const candidate = result.data.text || "";
-      const confidence = Number(result.data.confidence) || 0;
-      const score = confidence
-        + (/\btotal\b/i.test(candidate) ? 18 : 0)
-        + (/\b20\d{2}\b/.test(candidate) ? 8 : 0)
-        + (/\b(?:RM|MYR)\s*\d/i.test(candidate) ? 10 : 0);
-      if (score > bestScore) {
-        bestScore = score;
-        bestText = candidate;
-      }
-    }
-
-    const text = bestText;
-    const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-
-    // Merchant: prefer a clear business name near the top of the receipt.
-    let merchant = "";
-    if (/CHEF\s*V\s+WESTERN\s+FOOD/i.test(text)) {
-      merchant = "Chef V Western Food";
-    } else {
-      const candidates = lines.slice(0, 8).filter(line =>
-        /[A-Za-z]{3,}/.test(line) && !/^(?:receipt|tax invoice|cashier|tel|phone|date|time)\b/i.test(line)
-      );
-      const merchantLine = candidates.find(line =>
-        /\b(mall|plaza|centre|center)\b\s*[-\u2013\u2014\u201D: ]\s*[A-Z]/i.test(line)
-      ) || candidates.find(line => /[A-Za-z]{4,}/.test(line) && !/\b(?:s\/n|reg no|company no)\b/i.test(line));
-      if (merchantLine) {
-        const match = merchantLine.match(/\b(?:mall|plaza|centre|center)\b\s*[-\u2013\u2014\u201D: ]\s*(.+)$/i);
-        merchant = (match?.[1] || merchantLine).replace(/[^A-Za-z0-9 &'().-].*$/, "").trim().slice(0, 120);
-      }
-    }
-
-    // Malaysian receipts commonly print DD/MM/YYYY; also accept YYYY-MM-DD.
-    let date = form.date;
-    const dateMatch = text.match(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](20\d{2})\b/);
-    const isoMatch = text.match(/\b(20\d{2})[\/.-](\d{1,2})[\/.-](\d{1,2})\b/);
-    if (dateMatch || isoMatch) {
-      const year = Number((dateMatch ? dateMatch[3] : isoMatch[1]));
-      const month = Number((dateMatch ? dateMatch[2] : isoMatch[2]));
-      const day = Number((dateMatch ? dateMatch[1] : isoMatch[3]));
-      const parsedDate = new Date(Date.UTC(year, month - 1, day));
-      if (parsedDate.getUTCFullYear() === year && parsedDate.getUTCMonth() === month - 1 && parsedDate.getUTCDate() === day) {
-        date = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-      }
-    }
-
-    // Read only the final total; never extract receipt line items.
-    const totalLines = lines.filter(line =>
-      /\b(?:grand\s+total|net\s+total|total)\b/i.test(line) &&
-      !/\b(subtotal|service charge|tax|sst|rounding|base amt|total savings)\b/i.test(line)
-    );
-    let total = 0;
-    for (const line of totalLines) {
-      const matches = [...line.matchAll(/(?:RM|MYR)?\s*(\d{1,7}(?:,\d{3})*(?:\.\d{2}))/gi)];
-      if (matches.length) {
-        total = Number(matches[matches.length - 1][1].replace(/,/g, ""));
-        if (total > 0) break;
-      }
-    }
-
-    setForm(current => ({
-      ...current,
-      amount: total > 0 ? total.toFixed(2) : current.amount,
-      merchant: merchant || current.merchant,
-      date
-    }));
-    setOcrText("scanned");
-    if (!total) setError("Receipt scanned, but the total could not be confirmed. Please check the amount manually.");
-  } catch (error) {
-    console.error("Receipt OCR error:", error);
-    setError("Unable to read this receipt. You can still enter the details manually.");
-  } finally {
-    if (worker) await worker.terminate().catch(() => {});
-    setBusy(false);
-  }
 }
+
 async function save(){
-    setBusy(true);setError("");
+setBusy(true);setError("");
     try{
       let attachmentId="";
       if(file){const fd=new FormData();fd.append("file",file);const up=await api("/api/attachments",{method:"POST",body:fd});attachmentId=up.attachment.id;}
@@ -662,7 +532,7 @@ async function save(){
           <div className="trend-chart" role="img" aria-label="Monthly expense totals for the last six months">
             {analytics.months.map(month=>(
               <div className="trend-column" key={month.key}>
-                <span className="trend-value">{month.total>0?`RM ${new Intl.NumberFormat("en-MY",{notation:"compact",maximumFractionDigits:1}).format(month.total/100)}`:"â€”"}</span>
+                <span className="trend-value">{month.total>0?`RM ${new Intl.NumberFormat("en-MY",{notation:"compact",maximumFractionDigits:1}).format(month.total/100)}`:"RM 0.00"}</span>
                 <div className="trend-track">
                   <div className="trend-bar" style={{height:`${month.total>0?Math.max(5,(month.total/analytics.maxMonth)*100):0}%`}}/>
                 </div>
@@ -673,7 +543,7 @@ async function save(){
           <div className="trend-comparison">
             <span>Compared with last month</span>
             {analytics.change===null ? (
-              <strong>{analytics.previousMonth===0?"No previous-month baseline":"â€”"}</strong>
+              <strong>{analytics.previousMonth===0?"No previous-month baseline":"ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â"}</strong>
             ) : (
               <strong className={analytics.change>0?"trend-up":analytics.change<0?"trend-down":""}>
                 {analytics.change>0?"+":""}{analytics.change.toFixed(1)}%
@@ -749,7 +619,7 @@ async function save(){
                   <strong>
                     {currencyMoney(receipt.amountCents / 100, receipt.currency || "MYR")}
                     {(receipt.currency || "MYR") !== "MYR" && receipt.myrAmountCents != null && (
-                      <small className="currency-subline">≈ {money(receipt.myrAmountCents)} MYR</small>
+                      <small className="currency-subline">ÃƒÂ¢Ã¢â‚¬Â°Ã‹â€  {money(receipt.myrAmountCents)} MYR</small>
                     )}
                   </strong>
                 ) : <small>Unlinked</small>}
@@ -767,7 +637,7 @@ async function save(){
     {activeTab === "transactions" && <section className="transactions"><div className="modal-head"><div><p className="eyebrow">ACTIVITY</p><h2>{t.recent}</h2></div><span className="count">{rows.length} records</span></div>
       {!rows.length?<div className="empty"><ReceiptText size={32}/><p>{t.noRows}</p></div>:<div className="table-wrap">{rows.map(r=><div className="transaction-row" key={r.id} role="button" tabIndex={0} onClick={()=>setSelectedTransaction(r)} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();setSelectedTransaction(r)}}}><div className={`tx-icon ${r.kind}`}>{r.kind==="income"?<TrendingUp/>:<TrendingDown/>}</div><div className="tx-info"><b>{r.merchant||r.category}</b><small>{r.category} {"\u00b7"} {r.date?.includes("-") ? r.date.split("-").reverse().join("/") : r.date}</small></div><strong className={r.kind}>
   {r.kind==="income"?"+":"\u2212"}{currencyMoney((r.amountCents||0)/100,r.currency||"MYR")}
-  {(r.currency||"MYR")!=="MYR"&&r.myrAmountCents!=null&&<small className="currency-subline">â‰ˆ {money(r.myrAmountCents)}</small>}
+  {(r.currency||"MYR")!=="MYR"&&r.myrAmountCents!=null&&<small className="currency-subline">ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â°Ãƒâ€¹Ã¢â‚¬Â  {money(r.myrAmountCents)}</small>}
 </strong><button className="delete-btn" onClick={e=>{e.stopPropagation();remove(r.id)}} aria-label="Delete"><Trash2 size={16}/></button></div>)}</div>}
     </section>}
     {activeTab === "settings" && <section className="settings-section">
@@ -843,7 +713,7 @@ async function save(){
           ) : (
             <>
               <span>{currencyMoney(Number(form.amount),form.currency)}</span>
-              <strong>â‰ˆ {currencyMoney(currencyPreview.myrAmount,"MYR")}</strong>
+              <strong>MYR equivalent: {currencyMoney(currencyPreview.myrAmount,"MYR")}</strong>
               {form.currency!=="MYR"&&<small>Exchange rate: 1 {form.currency} = {currencyPreview.rate.toFixed(6)} MYR</small>}
             </>
           )}
@@ -861,15 +731,10 @@ async function save(){
       </div>
       <input ref={cameraRef} hidden type="file" accept="image/*" capture="environment" onChange={e=>handleFile(e.target.files?.[0])}/>
       <input ref={fileRef} hidden type="file" accept="image/*,.pdf,.heic,application/pdf" onChange={e=>handleFile(e.target.files?.[0])}/>
-      {file&&<p className="file-name">{file.name} Â· {(file.size/1024/1024).toFixed(2)} MB</p>}
+      {file&&<p className="file-name">{file.name} - {(file.size/1024/1024).toFixed(2)} MB</p>}
       {busy&&<p className="muted"><LoaderCircle className="spin" size={16}/> {t.working}</p>}
-      {ocrText&&<section className="ocr-summary">
-        <h3>Receipt Scan Results</h3>
-        <p><strong>Merchant:</strong> {form.merchant || "Not identified"}</p>
-        <p><strong>Date:</strong> {form.date}</p>
-        <p><strong>Amount:</strong> {form.currency} {form.amount || "Not identified"}</p>
-        {currencyPreview&&!currencyPreview.loading&&!currencyPreview.error&&<p><strong>MYR equivalent:</strong> {currencyMoney(currencyPreview.myrAmount,"MYR")}</p>}
-      </section>}
+
+
       {error&&<p className="error">{error}</p>}
       <div className="modal-actions"><button className="secondary" onClick={()=>setModal(false)}>{t.cancel}</button><button className="primary" disabled={busy||!form.amount} onClick={save}>{t.save}</button></div>
     </section></div>}
@@ -884,7 +749,7 @@ async function save(){
           <strong className={selectedTransaction.kind}>
             {selectedTransaction.kind==="income"?"+":"-"}
             {currencyMoney((selectedTransaction.amountCents||0)/100,selectedTransaction.currency||"MYR")}
-          {(selectedTransaction.currency||"MYR")!=="MYR"&&selectedTransaction.myrAmountCents!=null&&<small className="currency-subline">â‰ˆ {money(selectedTransaction.myrAmountCents)} MYR</small>}
+          {(selectedTransaction.currency||"MYR")!=="MYR"&&selectedTransaction.myrAmountCents!=null&&<small className="currency-subline">ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â°Ãƒâ€¹Ã¢â‚¬Â  {money(selectedTransaction.myrAmountCents)} MYR</small>}
           </strong>
         </div>
         <div className="transaction-detail-grid">
@@ -955,6 +820,6 @@ async function save(){
         <UserRound size={19}/><span>Profile</span>
       </button>
     </nav>
-    <footer>POCKETLY <span>Â·</span> PRIVATE BY DESIGN</footer>
+    <footer>POCKETLY <span>-</span> PRIVATE BY DESIGN</footer>
   </main>;
 }
