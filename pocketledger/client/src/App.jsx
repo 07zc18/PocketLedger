@@ -372,7 +372,7 @@ setBusy(true);setError("");
       setModal(false);await refresh();await refreshReceipts();
     }catch(e){setError(e.message)}finally{setBusy(false)}
   }
-  async function remove(id){if(!confirm("Delete this transaction?"))return;try{await api(`/api/transactions/${id}`,{method:"DELETE"});await refresh()}catch(e){setError(e.message)}}
+  async function remove(id){if(!window.confirm("Delete this transaction? This action cannot be undone."))return;try{await api(`/api/transactions/${id}`,{method:"DELETE"});setSelectedTransaction(null);await refresh()}catch(e){setError(e.message)}}
   if(!user) return (
     <main className="auth-shell">
       <img className="brand-logo" src="/icon.svg" alt="Pocketly" />
@@ -638,7 +638,7 @@ setBusy(true);setError("");
       {!rows.length?<div className="empty"><ReceiptText size={32}/><p>{t.noRows}</p></div>:<div className="table-wrap">{rows.map(r=><div className="transaction-row" key={r.id} role="button" tabIndex={0} onClick={()=>setSelectedTransaction(r)} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();setSelectedTransaction(r)}}}><div className={`tx-icon ${r.kind}`}>{r.kind==="income"?<TrendingUp/>:<TrendingDown/>}</div><div className="tx-info"><b>{r.merchant||r.category}</b><small>{r.category} {"\u00b7"} {r.date?.includes("-") ? r.date.split("-").reverse().join("/") : r.date}</small></div><strong className={r.kind}>
   {r.kind==="income"?"+":"\u2212"}{currencyMoney((r.amountCents||0)/100,r.currency||"MYR")}
   {(r.currency||"MYR")!=="MYR"&&r.myrAmountCents!=null&&<small className="currency-subline">ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â°Ãƒâ€¹Ã¢â‚¬Â  {money(r.myrAmountCents)}</small>}
-</strong><button className="delete-btn" onClick={e=>{e.stopPropagation();remove(r.id)}} aria-label="Delete"><Trash2 size={16}/></button></div>)}</div>}
+</strong></div>)}</div>}
     </section>}
     {activeTab === "settings" && <section className="settings-section">
       <div className="settings-heading">
@@ -765,7 +765,7 @@ setBusy(true);setError("");
           else{setError("Receipt not found in Receipt Vault.");}
         }}><ReceiptText size={17}/> View attached receipt</button>}
         <div className="modal-actions">
-          <button className="secondary" onClick={()=>setSelectedTransaction(null)}>Close</button>
+          <button className="secondary" onClick={()=>setSelectedTransaction(null)}>Close</button><button className="danger-btn" onClick={()=>remove(selectedTransaction.id)}><Trash2 size={16}/> Delete Transaction</button>
         </div>
       </section>
     </div>}
