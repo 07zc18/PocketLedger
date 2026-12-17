@@ -61,6 +61,17 @@ const supportedCurrencies = new Set([
   "MYR", "USD", "SGD", "GBP", "EUR",
   "AUD", "JPY", "CNY", "THB", "IDR"
 ]);
+const transactionCategories = {
+  expense: new Set([
+    "Food & Dining", "Transportation", "Shopping", "Bills & Utilities",
+    "Housing", "Healthcare", "Education", "Entertainment", "Travel",
+    "Personal Care", "Gifts & Donations", "Fees & Charges", "Other Expenses"
+  ]),
+  income: new Set([
+    "Salary", "Freelance", "Business", "Investment", "Interest",
+    "Rental Income", "Bonus", "Refund", "Gifts Received", "Other Income"
+  ])
+};
 
 const exchangeRateCache = new Map();
 const EXCHANGE_RATE_CACHE_MS = 60 * 60 * 1000;
@@ -427,6 +438,29 @@ app.get(
   "/api/transactions",
   asyncRoute(requireAuth),
   asyncRoute(async (req, res) => {
+    // Normalize legacy shared-dropdown values without changing transaction kind or amount.
+    await db.batch([
+      {
+        sql: `UPDATE transactions SET category = CASE category
+          WHEN 'Food' THEN 'Food & Dining'
+          WHEN 'Transport' THEN 'Transportation'
+          WHEN 'Bills' THEN 'Bills & Utilities'
+          WHEN 'Health' THEN 'Healthcare'
+          WHEN 'Other' THEN 'Other Expenses'
+          WHEN 'Salary' THEN 'Other Expenses'
+          ELSE category END
+          WHERE user_id = ? AND kind = 'expense'
+          AND category IN ('Food','Transport','Bills','Health','Other','Salary')`,
+        args: [req.user.id]
+      },
+      {
+        sql: `UPDATE transactions SET category = 'Other Income'
+          WHERE user_id = ? AND kind = 'income'
+          AND category IN ('Food','Transport','Shopping','Bills','Health','Education','Entertainment','Other')`,
+        args: [req.user.id]
+      }
+    ], "write");
+
     const result = await db.execute({
       sql: `SELECT
         id,
@@ -468,7 +502,7 @@ app.post(
       amount > 100000000 ||
       !/^\d{4}-\d{2}-\d{2}$/.test(b.date || "") ||
       typeof b.category !== "string" ||
-      !b.category.trim()
+      !transactionCategories[b.kind]?.has(b.category.trim())
     ) {
       return res.status(400).json({
         error: "Invalid transaction details."
@@ -518,42 +552,9 @@ app.post(
       }
     }
 
-    const rawItems = Array.isArray(b.receiptItems)
-      ? b.receiptItems
-      : [];
-
-    if (rawItems.length > 100) {
-      return res.status(400).json({
-        error: "Too many receipt items."
-      });
-    }
-
-    for (const item of rawItems) {
-      const description = String(item.description || "").trim();
-      const quantity = Number(item.quantity);
-      const unitPrice = Number(item.unitPrice);
-      const totalCents = Math.round(quantity * unitPrice * 100);
-
-      if (
-        !description ||
-        description.length > 200 ||
-        !Number.isFinite(quantity) ||
-        quantity <= 0 ||
-        quantity > 100000 ||
-        !Number.isFinite(unitPrice) ||
-        unitPrice < 0 ||
-        unitPrice > 100000000 ||
-        !Number.isSafeInteger(totalCents)
-      ) {
-        return res.status(400).json({
-          error: "Invalid receipt item."
-        });
-      }
-    }
-
     const id = randomUUID();
 
-    const statements = [{
+    await db.execute({
       sql: `INSERT INTO transactions
         (id, user_id, kind, amount_cents, currency, myr_amount_cents,
          exchange_rate, category, merchant, note, transaction_date,
@@ -573,57 +574,9 @@ app.post(
         b.date,
         b.attachmentId || null
       ]
-    }];
-
-    for (const item of rawItems) {
-      const quantity = Number(item.quantity);
-      const unitPriceCents = Math.round(Number(item.unitPrice) * 100);
-      const totalCents = Math.round(
-        quantity * Number(item.unitPrice) * 100
-      );
-
-      statements.push({
-        sql: `INSERT INTO receipt_items
-          (id, transaction_id, user_id, description, quantity,
-           unit_price_cents, total_cents)
-          VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        args: [
-          randomUUID(),
-          id,
-          req.user.id,
-          String(item.description).trim().slice(0, 200),
-          quantity,
-          unitPriceCents,
-          totalCents
-        ]
-      });
-    }
-
-    await db.batch(statements, "write");
-
-    res.status(201).json({ id });
-  })
-);
-
-// Retrieve itemized receipt
-app.get(
-  "/api/transactions/:id/items",
-  asyncRoute(requireAuth),
-  asyncRoute(async (req, res) => {
-    const result = await db.execute({
-      sql: `SELECT
-        id,
-        description,
-        quantity,
-        unit_price_cents AS unitPriceCents,
-        total_cents AS totalCents
-        FROM receipt_items
-        WHERE transaction_id = ? AND user_id = ?
-        ORDER BY created_at ASC, rowid ASC`,
-      args: [req.params.id, req.user.id]
     });
 
-    res.json({ items: result.rows });
+    res.status(201).json({ id });
   })
 );
 

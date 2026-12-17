@@ -87,8 +87,7 @@ export async function register(req, res) {
     throw error;
   }
 
-  issueSession(res, id);
-
+  // Registration creates the account but does not sign the user in.
   return res.status(201).json({
     user: {
       id,
