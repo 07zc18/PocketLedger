@@ -624,7 +624,7 @@ setBusy(true);setError("");
                   </strong>
                 ) : <small>Unlinked</small>}
                 <div className="vault-actions">
-                  <button type="button" className="vault-btn" title="Preview" onClick={()=>previewReceipt(receipt)}><Eye size={16}/></button>
+                  <button type="button" className="vault-btn" title={receiptBusy ? "Opening receipt..." : "Preview"} disabled={receiptBusy} onClick={()=>previewReceipt(receipt)}>{receiptBusy ? <LoaderCircle size={16} className="spin"/> : <Eye size={16}/>}</button>
                   <button type="button" className="vault-btn" title="Download" onClick={()=>downloadReceipt(receipt)}><Upload size={16}/></button>
                   <button type="button" className="vault-btn danger" title="Delete receipt" onClick={()=>deleteReceipt(receipt)}><Trash2 size={16}/></button>
                 </div>
@@ -759,11 +759,7 @@ setBusy(true);setError("");
           <div><small>Currency</small><b>{selectedTransaction.currency||"MYR"}</b></div>
           <div className="detail-note"><small>Note</small><p>{selectedTransaction.note||"No notes added."}</p></div>
         </div>
-        {selectedTransaction.attachmentId&&<button className="secondary detail-receipt-btn" onClick={async()=>{
-          const receipt=receipts.find(item=>item.id===selectedTransaction.attachmentId);
-          if(receipt){setSelectedTransaction(null);await previewReceipt(receipt);}
-          else{setError("Receipt not found in Receipt Vault.");}
-        }}><ReceiptText size={17}/> View attached receipt</button>}
+        {receipts.some(item=>String(item.id)===String(selectedTransaction.attachmentId))&&<button className="secondary detail-receipt-btn" disabled={receiptBusy} onClick={async()=>{ const receipt=receipts.find(item=>String(item.id)===String(selectedTransaction.attachmentId)); if(receipt){setSelectedTransaction(null);await previewReceipt(receipt);} }}>{receiptBusy ? <LoaderCircle size={17} className="spin"/> : <ReceiptText size={17}/>} {receiptBusy ? "Opening receipt..." : "View attached receipt"}</button>}
         <div className="modal-actions">
           <button className="secondary" onClick={()=>setSelectedTransaction(null)}>Close</button><button className="danger-btn" onClick={()=>remove(selectedTransaction.id)}><Trash2 size={16}/> Delete Transaction</button>
         </div>
