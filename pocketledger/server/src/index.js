@@ -34,7 +34,9 @@ app.use(helmet({
     directives: {
       scriptSrc: ["'self'", "'wasm-unsafe-eval'"],
       connectSrc: ["'self'", "data:"],
-      workerSrc: ["'self'", "blob:"]
+      workerSrc: ["'self'", "blob:"],
+      imgSrc: ["'self'", "data:", "blob:"],
+      frameSrc: ["'self'", "blob:"]
     }
   }
 }));
