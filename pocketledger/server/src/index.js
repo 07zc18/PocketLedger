@@ -41,6 +41,25 @@ app.use(helmet({
   }
 }));
 
+app.use((req, res, next) => {
+  res.setHeader("Content-Security-Policy", [
+    "default-src 'self'",
+    "base-uri 'self'",
+    "font-src 'self' https: data:",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+    "img-src 'self' data: blob:",
+    "object-src 'none'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "script-src-attr 'none'",
+    "style-src 'self' https: 'unsafe-inline'",
+    "upgrade-insecure-requests",
+    "connect-src 'self' data:",
+    "worker-src 'self' blob:",
+    "frame-src 'self' blob:"
+  ].join("; "));
+  next();
+});
 app.use(cors({
   origin: env.CLIENT_ORIGIN,
   credentials: true
@@ -582,26 +601,89 @@ app.post(
   })
 );
 
-// Delete transaction
+// Delete transaction and its associated receipt
 app.delete(
   "/api/transactions/:id",
   asyncRoute(requireAuth),
   asyncRoute(async (req, res) => {
-    const result = await db.execute({
-      sql: "DELETE FROM transactions WHERE id = ? AND user_id = ?",
+    const transactionResult = await db.execute({
+      sql: `SELECT attachment_id
+        FROM transactions
+        WHERE id = ? AND user_id = ?`,
       args: [req.params.id, req.user.id]
     });
 
-    if (Number(result.rowsAffected) === 0) {
+    if (!transactionResult.rows.length) {
       return res.status(404).json({
         error: "Transaction not found."
       });
     }
 
+    const attachmentId = transactionResult.rows[0].attachment_id;
+
+    let storedName = null;
+
+    if (attachmentId) {
+      const attachmentResult = await db.execute({
+        sql: `SELECT stored_name
+          FROM attachments
+          WHERE id = ? AND user_id = ?`,
+        args: [attachmentId, req.user.id]
+      });
+
+      storedName = attachmentResult.rows[0]?.stored_name || null;
+    }
+
+    const statements = [
+      {
+        sql: "DELETE FROM transactions WHERE id = ? AND user_id = ?",
+        args: [req.params.id, req.user.id]
+      }
+    ];
+
+    if (attachmentId) {
+      statements.push({
+        sql: `DELETE FROM attachments
+          WHERE id = ? AND user_id = ?
+          AND NOT EXISTS (
+            SELECT 1 FROM transactions
+            WHERE attachment_id = ? AND user_id = ?
+          )`,
+        args: [
+          attachmentId,
+          req.user.id,
+          attachmentId,
+          req.user.id
+        ]
+      });
+    }
+
+    await db.batch(statements, "write");
+
+    // Remove a legacy disk file only if its attachment row was deleted.
+    if (attachmentId && storedName) {
+      const remaining = await db.execute({
+        sql: "SELECT id FROM attachments WHERE id = ? AND user_id = ?",
+        args: [attachmentId, req.user.id]
+      });
+
+      if (!remaining.rows.length) {
+        const safeName = path.basename(String(storedName));
+        const filePath = path.join(env.UPLOAD_DIR, safeName);
+
+        try {
+          await fs.promises.unlink(filePath);
+        } catch (error) {
+          if (error.code !== "ENOENT") {
+            console.error("Unable to remove legacy receipt file:", error);
+          }
+        }
+      }
+    }
+
     res.json({ ok: true });
   })
 );
-
 // Serve built frontend in production
 if (fs.existsSync(clientDist)) {
   app.use(express.static(clientDist));

@@ -372,7 +372,7 @@ setBusy(true);setError("");
       setModal(false);await refresh();await refreshReceipts();
     }catch(e){setError(e.message)}finally{setBusy(false)}
   }
-  async function remove(id){if(!window.confirm("Delete this transaction? This action cannot be undone."))return;try{await api(`/api/transactions/${id}`,{method:"DELETE"});setSelectedTransaction(null);await refresh()}catch(e){setError(e.message)}}
+  async function remove(id){if(!window.confirm("Delete this transaction? This action cannot be undone."))return;try{await api(`/api/transactions/${id}`,{method:"DELETE"});setSelectedTransaction(null);await refresh();await refreshReceipts()}catch(e){setError(e.message)}}
   if(!user) return (
     <main className="auth-shell">
       <img className="brand-logo" src="/icon.svg" alt="Pocketly" />
